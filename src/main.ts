@@ -1,8 +1,11 @@
 import { app, BrowserWindow, ipcMain, Menu, screen } from "electron";
+import type { IpcMainEvent, IpcMainInvokeEvent, Point } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const preview = process.argv.includes("--preview");
+const debugHit = !app.isPackaged && process.argv.includes("--debug-hit");
 
 if (process.argv.includes("--quit-on-stdin-end")) {
   process.stdin.once("end", () => app.quit());
@@ -15,13 +18,85 @@ if (!preview && process.platform === "darwin") {
 
 function overlayBounds() {
   const area = screen.getPrimaryDisplay().workArea;
-  const height = Math.min(108, area.height);
+  const height = Math.min(debugHit ? 144 : 108, area.height);
   return { x: area.x, y: area.y + area.height - height, width: area.width, height };
 }
 
-function configureOverlay(overlay: BrowserWindow) {
-  Menu.setApplicationMenu(null);
+function isMisoFrame(event: IpcMainEvent | IpcMainInvokeEvent, window: BrowserWindow, page: URL) {
+  return event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+    event.senderFrame?.url === page.href;
+}
+
+function configureMouseInput(overlay: BrowserWindow, page: URL) {
+  const contents = overlay.webContents;
+  let interactive = false;
+  let cursor: Point | null = null;
+  let bounds = overlay.getContentBounds();
+  let timer: NodeJS.Timeout | undefined;
+
+  function setInteractive(value: boolean) {
+    if (interactive === value) return;
+    interactive = value;
+    if (interactive) overlay.setIgnoreMouseEvents(false);
+    else overlay.setIgnoreMouseEvents(true, { forward: true });
+  }
+
+  function onInteraction(event: IpcMainEvent, value: unknown) {
+    if (timer && typeof value === "boolean" && isMisoFrame(event, overlay, page)) {
+      setInteractive(value);
+    }
+  }
+
+  // Electron reports both the cursor and content bounds in device-independent pixels.
+  // Push only changes, including a single null when the cursor leaves the strip.
+  function sampleCursor() {
+    const point = screen.getCursorScreenPoint();
+    const x = point.x - bounds.x;
+    const y = point.y - bounds.y;
+    if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) {
+      if (cursor || interactive) {
+        setInteractive(false);
+        cursor = null;
+        contents.send("overlay-cursor", null);
+      }
+    } else if (cursor?.x !== x || cursor.y !== y) {
+      cursor = { x, y };
+      contents.send("overlay-cursor", cursor);
+    }
+  }
+
+  function refreshBounds() {
+    bounds = overlay.getContentBounds();
+    if (timer) sampleCursor();
+  }
+
+  function stopSampling() {
+    clearInterval(timer);
+    timer = undefined;
+    cursor = null;
+    setInteractive(false);
+  }
+
   overlay.setIgnoreMouseEvents(true, { forward: true });
+  ipcMain.on("miso-interactive", onInteraction);
+  overlay.on("move", refreshBounds);
+  overlay.on("resize", refreshBounds);
+  contents.on("did-finish-load", () => {
+    if (contents.getURL() !== page.href) return;
+    timer = setInterval(sampleCursor, 33);
+    refreshBounds();
+  });
+  contents.on("did-start-loading", stopSampling);
+  contents.on("render-process-gone", stopSampling);
+  overlay.once("closed", () => {
+    clearInterval(timer);
+    ipcMain.off("miso-interactive", onInteraction);
+  });
+}
+
+function configureOverlay(overlay: BrowserWindow, page: URL) {
+  Menu.setApplicationMenu(null);
+  configureMouseInput(overlay, page);
   overlay.once("ready-to-show", () => overlay.showInactive());
 
   function updateBounds() {
@@ -44,11 +119,9 @@ function configureOverlay(overlay: BrowserWindow) {
 }
 
 app.whenReady().then(() => {
-  ipcMain.handle("load-sprite-metadata", async () => {
-    const path = join(app.getAppPath(), "assets", "miso-original-sprites.json");
-    return JSON.parse(await readFile(path, "utf8"));
-  });
-
+  const page = pathToFileURL(join(app.getAppPath(), "index.html"));
+  page.searchParams.set("mode", preview ? "preview" : "overlay");
+  if (debugHit) page.searchParams.set("debug-hit", "1");
   const window = new BrowserWindow({
     title: "Miso Spawn",
     ...(preview ? {
@@ -77,8 +150,19 @@ app.whenReady().then(() => {
       nodeIntegration: false,
     },
   });
-  if (!preview) configureOverlay(window);
-  void window.loadFile("index.html", { query: { mode: preview ? "preview" : "overlay" } });
+  ipcMain.handle("load-sprite-metadata", async event => {
+    if (!isMisoFrame(event, window, page)) throw new Error("Invalid sprite metadata request");
+    const path = join(app.getAppPath(), "assets", "miso-original-sprites.json");
+    return JSON.parse(await readFile(path, "utf8"));
+  });
+  window.once("closed", () => ipcMain.removeHandler("load-sprite-metadata"));
+  if (!preview) configureOverlay(window, page);
+  if (debugHit) {
+    window.webContents.on("console-message", ({ message }) => {
+      if (message.startsWith("[Miso click]")) console.info(message);
+    });
+  }
+  void window.loadURL(page.href);
 });
 
 app.on("window-all-closed", () => app.quit());

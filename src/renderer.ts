@@ -1,28 +1,11 @@
-interface SpriteFrame {
-  rect: [number, number, number, number];
-  durationMs: number;
-}
-
-interface SpriteAnimation {
-  frames: SpriteFrame[];
-  loop: boolean;
-}
-
-interface SpriteMetadata {
-  image: string;
-  frameSize: [number, number];
-  facing: "right";
-  floorY: number;
-  animations: {
-    idle: SpriteAnimation;
-    walk: SpriteAnimation;
-  };
-}
-
 declare function loadSpriteMetadata(): Promise<SpriteMetadata>;
+declare function onOverlayCursor(callback: (point: SpritePoint | null) => void): void;
+declare function setMisoInteractive(interactive: boolean): void;
 
 const canvas = document.querySelector("canvas")!;
-const isOverlay = new URLSearchParams(window.location.search).get("mode") === "overlay";
+const options = new URLSearchParams(window.location.search);
+const isOverlay = options.get("mode") === "overlay";
+const debugHit = options.has("debug-hit");
 const sheetSize = 1296;
 const imageName = "miso-original-sprites.png";
 const walkSpeedPxPerSecond = 64;
@@ -56,8 +39,8 @@ async function loadAtlas() {
       metadata.frameSize[0] !== canvas.width || metadata.frameSize[1] !== canvas.height ||
       metadata.facing !== "right" || !Number.isInteger(metadata.floorY) ||
       metadata.floorY < 0 || metadata.floorY > canvas.height ||
-      !validAnimation(metadata.animations?.idle) || !validAnimation(metadata.animations?.walk)) {
-    throw new Error("Invalid sprite, idle or walk frame data in miso-original-sprites.json.");
+      !animationNames.every(name => validAnimation(metadata.animations?.[name]))) {
+    throw new Error("Invalid sprite or animation frame data in miso-original-sprites.json.");
   }
   return metadata;
 }
@@ -86,7 +69,7 @@ function frameAtTime({ frames, loop }: SpriteAnimation) {
   return (elapsed: number) => {
     const position = loop ? elapsed % duration : elapsed;
     const index = frameEnds.findIndex(end => position < end);
-    return frames[index === -1 ? frames.length - 1 : index];
+    return index === -1 ? frames.length - 1 : index;
   };
 }
 
