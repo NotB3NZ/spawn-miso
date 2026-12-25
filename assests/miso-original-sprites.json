@@ -1,0 +1,365 @@
+{
+  "image": "miso-original-sprites.png",
+  "frameSize": [
+    216,
+    216
+  ],
+  "facing": "right",
+  "floorY": 195,
+  "animations": {
+    "idle": {
+      "loop": true,
+      "frames": [
+        {
+          "rect": [
+            0,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 620
+        },
+        {
+          "rect": [
+            216,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 180
+        },
+        {
+          "rect": [
+            432,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 180
+        },
+        {
+          "rect": [
+            648,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 260
+        },
+        {
+          "rect": [
+            864,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 110
+        },
+        {
+          "rect": [
+            1080,
+            0,
+            216,
+            216
+          ],
+          "durationMs": 500
+        }
+      ]
+    },
+    "walk": {
+      "loop": true,
+      "frames": [
+        {
+          "rect": [
+            0,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        },
+        {
+          "rect": [
+            216,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        },
+        {
+          "rect": [
+            432,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        },
+        {
+          "rect": [
+            648,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        },
+        {
+          "rect": [
+            864,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        },
+        {
+          "rect": [
+            1080,
+            216,
+            216,
+            216
+          ],
+          "durationMs": 115
+        }
+      ]
+    },
+    "lick": {
+      "loop": false,
+      "frames": [
+        {
+          "rect": [
+            0,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 140
+        },
+        {
+          "rect": [
+            216,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 110
+        },
+        {
+          "rect": [
+            432,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 95
+        },
+        {
+          "rect": [
+            648,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 135
+        },
+        {
+          "rect": [
+            864,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 95
+        },
+        {
+          "rect": [
+            1080,
+            432,
+            216,
+            216
+          ],
+          "durationMs": 180
+        }
+      ]
+    },
+    "petted": {
+      "loop": false,
+      "frames": [
+        {
+          "rect": [
+            0,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 130
+        },
+        {
+          "rect": [
+            216,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 120
+        },
+        {
+          "rect": [
+            432,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 135
+        },
+        {
+          "rect": [
+            648,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 200
+        },
+        {
+          "rect": [
+            864,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 140
+        },
+        {
+          "rect": [
+            1080,
+            648,
+            216,
+            216
+          ],
+          "durationMs": 140
+        }
+      ]
+    },
+    "held": {
+      "loop": true,
+      "frames": [
+        {
+          "rect": [
+            0,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        },
+        {
+          "rect": [
+            216,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        },
+        {
+          "rect": [
+            432,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        },
+        {
+          "rect": [
+            648,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        },
+        {
+          "rect": [
+            864,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        },
+        {
+          "rect": [
+            1080,
+            864,
+            216,
+            216
+          ],
+          "durationMs": 145
+        }
+      ]
+    },
+    "run": {
+      "loop": true,
+      "frames": [
+        {
+          "rect": [
+            0,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        },
+        {
+          "rect": [
+            216,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        },
+        {
+          "rect": [
+            432,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        },
+        {
+          "rect": [
+            648,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        },
+        {
+          "rect": [
+            864,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        },
+        {
+          "rect": [
+            1080,
+            1080,
+            216,
+            216
+          ],
+          "durationMs": 77
+        }
+      ]
+    }
+  }
+}
