@@ -73,11 +73,87 @@ function frameAtTime({ frames, loop }: SpriteAnimation) {
   };
 }
 
+function createHitDebug() {
+  const mask = document.querySelector<HTMLCanvasElement>("#hit-mask")!;
+  const box = document.querySelector<HTMLElement>("#hit-box")!;
+  const marker = document.querySelector<HTMLElement>("#hit-cursor")!;
+  const info = document.querySelector<HTMLElement>("#hit-info")!;
+  const context = mask.getContext("2d")!;
+  const tint = context.createImageData(mask.width, mask.height);
+  let lastFrame: SpriteFrame | undefined;
+  mask.hidden = box.hidden = info.hidden = false;
+
+  function coordinates(point: SpritePoint | null) {
+    return point ? `${point.x.toFixed(1)}, ${point.y.toFixed(1)}` : "outside";
+  }
+
+  return (pose: SpritePose, alpha: Uint8Array, cursor: SpritePoint | null, result: ReturnType<typeof hitTest>) => {
+    if (lastFrame !== pose.frame) {
+      for (let i = 0; i < alpha.length; i++) {
+        tint.data[i * 4 + 1] = 230;
+        tint.data[i * 4 + 2] = 255;
+        tint.data[i * 4 + 3] = alpha[i] >= alphaThreshold ? 120 : 0;
+      }
+      context.putImageData(tint, 0, 0);
+      lastFrame = pose.frame;
+    }
+    mask.style.transform = canvas.style.transform;
+    mask.style.top = canvas.style.top;
+    box.style.left = `${pose.left}px`;
+    box.style.top = `${pose.top}px`;
+    box.style.width = `${pose.width}px`;
+    box.style.height = `${Math.min(pose.height, window.innerHeight - pose.top)}px`;
+    marker.hidden = !cursor;
+    if (cursor) {
+      marker.style.left = `${cursor.x}px`;
+      marker.style.top = `${cursor.y}px`;
+    }
+    const mode = isOverlay ? (result.hit ? "interactive" : "click-through") : "preview";
+    info.textContent = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${result.hit ? "HIT" : "MISS"}  ${mode}\n` +
+      `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;
+  };
+}
+
 async function animateMiso() {
+  let cursor: SpritePoint | null = null;
+  let pose: SpritePose | undefined;
+  let interactive = false;
+  function updateCursor(point: SpritePoint | null) {
+    cursor = point;
+    if (pose) updateHit();
+  }
+
+  if (isOverlay) onOverlayCursor(updateCursor);
+  window.addEventListener("pointermove", event => updateCursor({ x: event.clientX, y: event.clientY }));
+  if (!isOverlay) document.documentElement.addEventListener("pointerleave", () => updateCursor(null));
+
   const atlas = await loadAtlas();
   const sheet = await loadSheet();
+  const source = new OffscreenCanvas(sheet.naturalWidth, sheet.naturalHeight).getContext("2d")!;
+  source.drawImage(sheet, 0, 0);
+  const masks = cacheAlphaMasks(atlas, source.getImageData(0, 0, sheet.naturalWidth, sheet.naturalHeight));
   const context = canvas.getContext("2d")!;
   context.imageSmoothingEnabled = false;
+  const debug = debugHit ? createHitDebug() : undefined;
+
+  function updateHit() {
+    if (!pose) return;
+    const alpha = masks.get(pose.frame)!;
+    const result = hitTest(cursor, pose, alpha);
+    if (isOverlay && result.hit !== interactive) {
+      interactive = result.hit;
+      setMisoInteractive(interactive);
+    }
+    debug?.(pose, alpha, cursor, result);
+  }
+
+  if (debug) {
+    window.addEventListener("click", event => {
+      if (!pose) return;
+      const result = hitTest({ x: event.clientX, y: event.clientY }, pose, masks.get(pose.frame)!);
+      if (result.hit) console.info("[Miso click] " + JSON.stringify(result));
+    });
+  }
 
   const animations = {
     idle: frameAtTime(atlas.animations.idle),
@@ -86,14 +162,28 @@ async function animateMiso() {
   let state: keyof typeof animations = "idle";
   let elapsed = 0;
   let previousTime: number | undefined;
-  let displayed: SpriteFrame | undefined;
   let direction = 1;
   let x = (window.innerWidth - canvas.clientWidth) / 2;
   let left = 0;
   let right = 0;
+  let top = 0;
+  let size = 0;
+
+  function render(frameIndex: number) {
+    const frame = atlas.animations[state].frames[frameIndex];
+    const facing = direction === 1 ? "right" : "left";
+    if (frame !== pose?.frame) {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(sheet, ...frame.rect, 0, 0, canvas.width, canvas.height);
+    }
+    // Scale around the canvas center so a turn keeps the same position.
+    canvas.style.transform = `translateX(${x}px) scaleX(${direction})`;
+    pose = { animation: state, frameIndex, facing, frame, left: x, top, width: size, height: size };
+    updateHit();
+  }
 
   function resize() {
-    const size = canvas.clientWidth;
+    size = canvas.clientWidth;
     const available = window.innerWidth - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
     left = canWalk ? edgePadding : available / 2;
@@ -105,7 +195,9 @@ async function animateMiso() {
     const pawOffset = atlas.floorY * scale;
     // The paw and tail outlines extend up to four atlas pixels below floorY.
     const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
-    canvas.style.top = `${Math.max(0, floor - pawOffset)}px`;
+    top = Math.max(0, floor - pawOffset);
+    canvas.style.top = `${top}px`;
+    if (pose) render(pose.frameIndex);
   }
   resize();
   window.addEventListener("resize", resize);
@@ -129,13 +221,9 @@ async function animateMiso() {
       elapsed = 0;
     }
 
-    // Scale around the canvas center so a turn keeps the same position.
-    canvas.style.transform = `translateX(${x}px) scaleX(${direction})`;
-    const frame = animations[state](elapsed);
-    if (frame !== displayed) {
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(sheet, ...frame.rect, 0, 0, canvas.width, canvas.height);
-      displayed = frame;
+    const frameIndex = animations[state](elapsed);
+    if (frameIndex !== pose?.frameIndex || state !== pose.animation || x !== pose.left) {
+      render(frameIndex);
     }
 
     requestAnimationFrame(animate);
