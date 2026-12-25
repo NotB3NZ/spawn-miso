@@ -137,7 +137,7 @@ async function animateMiso() {
   const debug = debugHit ? createHitDebug() : undefined;
 
   function updateHit() {
-    if (!pose) return;
+    if (!pose || (!cursor && !interactive && !debug)) return;
     const alpha = masks.get(pose.frame)!;
     const result = hitTest(cursor, pose, alpha);
     if (isOverlay && result.hit !== interactive) {

@@ -35,7 +35,7 @@ function configureMouseInput(overlay: BrowserWindow, page: URL) {
   let timer: NodeJS.Timeout | undefined;
 
   function setInteractive(value: boolean) {
-    if (interactive === value) return;
+    if (interactive === value || overlay.isDestroyed()) return;
     interactive = value;
     if (interactive) overlay.setIgnoreMouseEvents(false);
     else overlay.setIgnoreMouseEvents(true, { forward: true });
@@ -77,15 +77,24 @@ function configureMouseInput(overlay: BrowserWindow, page: URL) {
     setInteractive(false);
   }
 
+  function startSampling() {
+    if (timer || contents.getURL() !== page.href) return;
+    timer = setInterval(sampleCursor, 33);
+    refreshBounds();
+  }
+
   overlay.setIgnoreMouseEvents(true, { forward: true });
   ipcMain.on("miso-interactive", onInteraction);
   overlay.on("move", refreshBounds);
   overlay.on("resize", refreshBounds);
-  contents.on("did-finish-load", () => {
-    if (contents.getURL() !== page.href) return;
-    timer = setInterval(sampleCursor, 33);
-    refreshBounds();
+  contents.on("did-finish-load", startSampling);
+  contents.on("unresponsive", () => {
+    if (!timer) return;
+    stopSampling();
+    // Invalidate the renderer's last hit before it resumes processing input.
+    contents.send("overlay-cursor", null);
   });
+  contents.on("responsive", startSampling);
   contents.on("did-start-loading", stopSampling);
   contents.on("render-process-gone", stopSampling);
   overlay.once("closed", () => {
