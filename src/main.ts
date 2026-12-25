@@ -4,6 +4,11 @@ import { join } from "node:path";
 
 const preview = process.argv.includes("--preview");
 
+if (process.argv.includes("--quit-on-stdin-end")) {
+  process.stdin.once("end", () => app.quit());
+  process.stdin.resume();
+}
+
 if (!preview && process.platform === "darwin") {
   app.setActivationPolicy("accessory");
 }
@@ -76,6 +81,4 @@ app.whenReady().then(() => {
   void window.loadFile("index.html", { query: { mode: preview ? "preview" : "overlay" } });
 });
 
-process.once("SIGINT", () => app.quit());
-process.once("SIGTERM", () => app.quit());
 app.on("window-all-closed", () => app.quit());

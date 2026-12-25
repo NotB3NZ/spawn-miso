@@ -118,8 +118,10 @@ async function animateMiso() {
     x = Math.max(left, Math.min(right, x));
 
     // Align the atlas floor with the same line for every pose.
-    const pawOffset = atlas.floorY * size / canvas.height;
-    const floor = isOverlay ? window.innerHeight : window.innerHeight * 0.72;
+    const scale = size / canvas.height;
+    const pawOffset = atlas.floorY * scale;
+    // The paw and tail outlines extend up to four atlas pixels below floorY.
+    const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
     canvas.style.top = `${Math.max(0, floor - pawOffset)}px`;
   }
   resize();
