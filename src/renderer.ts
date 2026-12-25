@@ -9,8 +9,6 @@ const debugHit = options.has("debug-hit");
 const debugZones = options.has("debug-zones");
 const sheetSize = 1296;
 const imageName = "miso-original-sprites.png";
-const walkSpeedPxPerSecond = 64;
-const pauseMs = 1100;
 const edgePadding = 6;
 const minWalkDistance = 40;
 
@@ -64,9 +62,11 @@ async function animateMiso() {
   let cursor: SpritePoint | null = null;
   let pose: SpritePose | undefined;
   let interactive = false;
+  let previousTime: number | undefined;
   function updateCursor(point: SpritePoint | null) {
     cursor = point;
-    if (pose) updateHit();
+    // Input can arrive between paints. Start the new state at the event, not the last frame.
+    if (pose && updateHit()) previousTime = performance.now();
   }
 
   if (isOverlay) onOverlayCursor(updateCursor);
@@ -86,6 +86,7 @@ async function animateMiso() {
   const clocks = Object.fromEntries(animationNames.map(name =>
     [name, createFrameClock(atlas.animations[name])]
   )) as Record<AnimationName, FrameClock>;
+  const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - canvas.clientWidth) / 2);
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
@@ -94,14 +95,21 @@ async function animateMiso() {
   }
 
   function updateHit() {
-    if (!pose || (!cursor && !interactive && !debug)) return;
-    const result = query(cursor, pose);
+    if (!pose) return false;
+    let result = query(cursor, pose);
+    const changed = !inspection && behavior.observe(pose, result);
+    if (changed) {
+      // The new pose may have a different silhouette. Use it for routing immediately.
+      paint();
+      result = query(cursor, pose);
+    }
     // Nose proximity is informational. Only opaque pixels change mouse routing.
     if (isOverlay && result.hit !== interactive) {
       interactive = result.hit;
       setMisoInteractive(interactive);
     }
-    debug?.(pose, masks.get(pose.frame)!, result, inspection);
+    debug?.(pose, masks.get(pose.frame)!, result, behavior, inspection);
+    return changed;
   }
 
   if (debugHit || debugZones) {
@@ -112,20 +120,17 @@ async function animateMiso() {
     });
   }
 
-  let state: "idle" | "walk" = "idle";
-  let elapsed = 0;
-  let previousTime: number | undefined;
-  let direction = 1;
-  let x = (window.innerWidth - canvas.clientWidth) / 2;
-  let left = 0;
-  let right = 0;
   let top = 0;
   let size = 0;
 
-  function render(animation: AnimationName, frameIndex: number) {
+  function paint() {
+    const animation = inspection?.animation ?? behavior.animation;
+    const frameIndex = inspection?.frameIndex ?? behavior.frameIndex;
     const frame = atlas.animations[animation].frames[frameIndex];
-    const facing = inspection?.facing ?? (direction === 1 ? "right" : "left");
-    const offset = inspection ? (window.innerWidth - size) / 2 : x;
+    const facing = inspection?.facing ?? behavior.facing;
+    const offset = inspection ? (window.innerWidth - size) / 2 : behavior.x;
+    if (pose && pose.frame === frame && pose.facing === facing && pose.left === offset &&
+        pose.top === top && pose.width === size) return false;
     if (frame !== pose?.frame) {
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(sheet, ...frame.rect, 0, 0, canvas.width, canvas.height);
@@ -133,7 +138,7 @@ async function animateMiso() {
     // Scale around the canvas center so a turn keeps the same position.
     canvas.style.transform = `translateX(${offset}px) scaleX(${facing === "right" ? 1 : -1})`;
     pose = { animation, frameIndex, facing, frame, left: offset, top, width: size, height: size };
-    updateHit();
+    return true;
   }
 
   function resize() {
@@ -142,16 +147,16 @@ async function animateMiso() {
       canvas.style.width = `${size}px`;
       top = (window.innerHeight - size) / 2 + 8;
       canvas.style.top = `${top}px`;
-      render(inspection.animation, inspection.frameIndex);
+      paint();
+      updateHit();
       return;
     }
     canvas.style.width = "";
     size = canvas.clientWidth;
     const available = window.innerWidth - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
-    left = canWalk ? edgePadding : available / 2;
-    right = available - left;
-    x = Math.max(left, Math.min(right, x));
+    const left = canWalk ? edgePadding : available / 2;
+    behavior.setBounds(left, available - left);
 
     // Align the atlas floor with the same line for every pose.
     const scale = size / canvas.height;
@@ -160,7 +165,8 @@ async function animateMiso() {
     const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
     top = Math.max(0, floor - pawOffset);
     canvas.style.top = `${top}px`;
-    render(state, clocks[state].indexAt(elapsed));
+    paint();
+    updateHit();
   }
   resize();
   window.addEventListener("resize", resize);
@@ -176,41 +182,17 @@ async function animateMiso() {
       else if (!inspection?.handleKey(key)) return;
       event.preventDefault();
       keys.hidden = !inspection;
+      previousTime = undefined;
       resize();
     });
   }
 
   function animate(now: number) {
-    const delta = now - (previousTime ?? now);
-    previousTime = now;
-    if (inspection) {
-      inspection.advance(delta);
-      if (inspection.frameIndex !== pose?.frameIndex || inspection.animation !== pose.animation) {
-        render(inspection.animation, inspection.frameIndex);
-      }
-      requestAnimationFrame(animate);
-      return;
-    }
-    elapsed += delta;
-
-    if (state === "walk") {
-      x += direction * walkSpeedPxPerSecond * delta / 1000;
-      if (x <= left || x >= right) {
-        x = direction === 1 ? right : left;
-        state = "idle";
-        elapsed = 0;
-      }
-    } else if (left < right && elapsed >= pauseMs) {
-      if (x === left) direction = 1;
-      if (x === right) direction = -1;
-      state = "walk";
-      elapsed = 0;
-    }
-
-    const frameIndex = clocks[state].indexAt(elapsed);
-    if (frameIndex !== pose?.frameIndex || state !== pose.animation || x !== pose.left) {
-      render(state, frameIndex);
-    }
+    const delta = Math.max(0, now - (previousTime ?? now));
+    previousTime = Math.max(now, previousTime ?? now);
+    if (inspection) inspection.advance(delta);
+    else behavior.advance(delta);
+    if (paint() || debugZones) updateHit();
 
     requestAnimationFrame(animate);
   }

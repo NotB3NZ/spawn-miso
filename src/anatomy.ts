@@ -5,6 +5,7 @@ type Zone = "head" | "back" | "body" | "tail" | "paws";
 interface FrameAnnotation {
   nose: Pair;
   grab: Pair;
+  tongue?: Pair;
   head: Pair[];
   back: Pair[];
   body: Ellipse;
@@ -53,6 +54,7 @@ function validateInteractions(value: unknown, atlas: SpriteMetadata): Interactio
     if (!Array.isArray(frames) || frames.length !== atlas.animations[name].frames.length) return null;
     for (const frame of frames) {
       if (!frame || !point(frame.nose) || !point(frame.grab) ||
+          (frame.tongue !== undefined && !point(frame.tongue)) ||
           !polygon(frame.head) || !polygon(frame.back) || !polygon(frame.tail) ||
           !ellipse(frame.body) || !Array.isArray(frame.paws) || !frame.paws.length ||
           !frame.paws.every(ellipse)) return null;

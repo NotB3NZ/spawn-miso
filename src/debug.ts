@@ -46,7 +46,8 @@ function createDebugView(interactions: Interactions | null) {
     return point ? `${point.x.toFixed(1)}, ${point.y.toFixed(1)}` : "outside";
   }
 
-  return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult, inspection?: FrameInspector) => {
+  return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult,
+          behavior: MisoBehavior, inspection?: FrameInspector) => {
     if (lastFrame !== pose.frame) {
       context.putImageData(tintFrame(pose, alpha), 0, 0);
       lastFrame = pose.frame;
@@ -68,6 +69,8 @@ function createDebugView(interactions: Interactions | null) {
       proximity.style.top = `${tip.y - result.tolerance}px`;
       proximity.style.width = `${result.reach}px`;
       proximity.style.height = `${result.tolerance * 2}px`;
+      proximity.dataset.state = inspection ? "" : behavior.state === "investigating" ? "investigating" :
+        behavior.eligible ? "eligible" : "";
     }
     const mode = isOverlay ? (result.hit ? "interactive" : "click-through") : "preview";
     const playback = inspection ? (inspection.playing ? "playing" : "paused") : "";
@@ -76,8 +79,11 @@ function createDebugView(interactions: Interactions | null) {
     if (debugZones) {
       const distance = result.distanceToNose === null ? "—" : `${result.distanceToNose.toFixed(1)} px`;
       const zone = interactions ? result.zone ?? "none" : "annotations unavailable";
-      info.textContent = `${title}  ${zone}  ${hit}\n` +
-        `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}`;
+      const state = inspection ? "inspection" : behavior.state;
+      const eligible = !inspection && behavior.eligible ? "yes" : "no";
+      info.textContent = `${state}  ${title}  ${zone}  ${hit}\n` +
+        `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}\n` +
+        `hover ${Math.floor(behavior.hoverMs)}/${behaviorConfig.hoverMs} ms  cooldown ${Math.ceil(behavior.cooldown)} ms  eligible ${eligible}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +
         `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;
