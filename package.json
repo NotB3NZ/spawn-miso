@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test test/hit-test.test.cjs",
+    "test": "npm run build && node --test test/*.test.cjs",
     "dev": "npm run build && node dist/dev.js",
     "dev:preview": "npm run dev -- --preview"
   },

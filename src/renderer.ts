@@ -172,7 +172,7 @@ async function animateMiso() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       if (key === "i" && !inspection) inspection = new FrameInspector(clocks);
-      else if (key === "escape" && inspection) inspection = undefined;
+      else if (key === "Escape" && inspection) inspection = undefined;
       else if (!inspection?.handleKey(key)) return;
       event.preventDefault();
       keys.hidden = !inspection;
