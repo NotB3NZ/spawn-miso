@@ -95,7 +95,7 @@ async function animateMiso() {
   }
 
   function updateHit() {
-    if (!pose) return false;
+    if (!pose || (!cursor && !interactive && !debug && behavior.eligible)) return false;
     let result = query(cursor, pose);
     const changed = !inspection && behavior.observe(pose, result);
     if (changed) {
@@ -190,9 +190,15 @@ async function animateMiso() {
   function animate(now: number) {
     const delta = Math.max(0, now - (previousTime ?? now));
     previousTime = Math.max(now, previousTime ?? now);
+    const previousCooldown = behavior.cooldown;
+    const previousState = behavior.state;
     if (inspection) inspection.advance(delta);
     else behavior.advance(delta);
-    if (paint() || debugZones) updateHit();
+    const timersChanged = previousCooldown !== behavior.cooldown || previousState !== behavior.state ||
+      (!inspection && behavior.state === "investigating");
+    if (paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown)) {
+      updateHit();
+    }
 
     requestAnimationFrame(animate);
   }
