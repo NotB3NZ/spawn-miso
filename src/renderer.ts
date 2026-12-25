@@ -22,6 +22,7 @@ interface SpriteMetadata {
 declare function loadSpriteMetadata(): Promise<SpriteMetadata>;
 
 const canvas = document.querySelector("canvas")!;
+const isOverlay = new URLSearchParams(window.location.search).get("mode") === "overlay";
 const sheetSize = 1296;
 const imageName = "miso-original-sprites.png";
 const walkSpeedPxPerSecond = 64;
@@ -89,7 +90,7 @@ function frameAtTime({ frames, loop }: SpriteAnimation) {
   };
 }
 
-async function preview() {
+async function animateMiso() {
   const atlas = await loadAtlas();
   const sheet = await loadSheet();
   const context = canvas.getContext("2d")!;
@@ -118,7 +119,7 @@ async function preview() {
 
     // Align the atlas floor with the same line for every pose.
     const pawOffset = atlas.floorY * size / canvas.height;
-    const floor = window.innerHeight * 0.72;
+    const floor = isOverlay ? window.innerHeight : window.innerHeight * 0.72;
     canvas.style.top = `${Math.max(0, floor - pawOffset)}px`;
   }
   resize();
@@ -157,7 +158,11 @@ async function preview() {
   requestAnimationFrame(animate);
 }
 
-preview().catch(error => {
+animateMiso().catch(error => {
+  if (isOverlay) {
+    console.error(error);
+    return;
+  }
   const message = document.createElement("p");
   message.setAttribute("role", "alert");
   message.textContent = error.message;

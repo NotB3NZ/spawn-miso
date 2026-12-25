@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "dev": "npm run build && electron ."
+    "dev": "npm run build && electron .",
+    "dev:preview": "npm run build && electron . --preview"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
