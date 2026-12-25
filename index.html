@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'unsafe-inline'">
+    <title>Miso Spawn</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #e5eeed;
+        color: #293c3b;
+        font: 14px system-ui, sans-serif;
+        text-align: center;
+      }
+      canvas {
+        width: 108px;
+        height: 108px;
+        image-rendering: pixelated;
+      }
+      p {
+        margin: 16px;
+        overflow-wrap: anywhere;
+      }
+    </style>
+    <script defer src="./dist/renderer.js"></script>
+  </head>
+  <body>
+    <canvas width="216" height="216" role="img" aria-label="Miso, an orange cat"></canvas>
+  </body>
+</html>
