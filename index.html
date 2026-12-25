@@ -16,8 +16,10 @@
         text-align: center;
       }
       canvas {
-        width: 108px;
-        height: 108px;
+        position: absolute;
+        left: 0;
+        width: min(108px, 100vw, 100vh);
+        height: auto;
         image-rendering: pixelated;
       }
       p {

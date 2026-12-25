@@ -13,7 +13,7 @@ app.whenReady().then(() => {
     width: 240,
     height: 200,
     useContentSize: true,
-    resizable: false,
+    resizable: true,
     backgroundColor: "#e5eeed",
     webPreferences: {
       preload: join(__dirname, "preload.js"),
