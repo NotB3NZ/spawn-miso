@@ -1,4 +1,4 @@
-declare function loadSpriteMetadata(): Promise<SpriteMetadata>;
+declare function loadSpriteMetadata(): Promise<SpriteMetadata & { interactions: unknown }>;
 declare function onOverlayCursor(callback: (point: SpritePoint | null) => void): void;
 declare function setMisoInteractive(interactive: boolean): void;
 
@@ -6,6 +6,7 @@ const canvas = document.querySelector("canvas")!;
 const options = new URLSearchParams(window.location.search);
 const isOverlay = options.get("mode") === "overlay";
 const debugHit = options.has("debug-hit");
+const debugZones = options.has("debug-zones");
 const sheetSize = 1296;
 const imageName = "miso-original-sprites.png";
 const walkSpeedPxPerSecond = 64;
@@ -28,7 +29,7 @@ function validAnimation(animation: SpriteAnimation): boolean {
 }
 
 async function loadAtlas() {
-  let metadata: SpriteMetadata;
+  let metadata: SpriteMetadata & { interactions: unknown };
   try {
     metadata = await loadSpriteMetadata();
   } catch {
@@ -59,61 +60,6 @@ async function loadSheet() {
   return sheet;
 }
 
-function frameAtTime({ frames, loop }: SpriteAnimation) {
-  let duration = 0;
-  const frameEnds = frames.map(frame => {
-    duration += frame.durationMs;
-    return duration;
-  });
-
-  return (elapsed: number) => {
-    const position = loop ? elapsed % duration : elapsed;
-    const index = frameEnds.findIndex(end => position < end);
-    return index === -1 ? frames.length - 1 : index;
-  };
-}
-
-function createHitDebug() {
-  const mask = document.querySelector<HTMLCanvasElement>("#hit-mask")!;
-  const box = document.querySelector<HTMLElement>("#hit-box")!;
-  const marker = document.querySelector<HTMLElement>("#hit-cursor")!;
-  const info = document.querySelector<HTMLElement>("#hit-info")!;
-  const context = mask.getContext("2d")!;
-  const tint = context.createImageData(mask.width, mask.height);
-  let lastFrame: SpriteFrame | undefined;
-  mask.hidden = box.hidden = info.hidden = false;
-
-  function coordinates(point: SpritePoint | null) {
-    return point ? `${point.x.toFixed(1)}, ${point.y.toFixed(1)}` : "outside";
-  }
-
-  return (pose: SpritePose, alpha: Uint8Array, cursor: SpritePoint | null, result: ReturnType<typeof hitTest>) => {
-    if (lastFrame !== pose.frame) {
-      for (let i = 0; i < alpha.length; i++) {
-        tint.data[i * 4 + 1] = 230;
-        tint.data[i * 4 + 2] = 255;
-        tint.data[i * 4 + 3] = alpha[i] >= alphaThreshold ? 120 : 0;
-      }
-      context.putImageData(tint, 0, 0);
-      lastFrame = pose.frame;
-    }
-    mask.style.transform = canvas.style.transform;
-    mask.style.top = canvas.style.top;
-    box.style.left = `${pose.left}px`;
-    box.style.top = `${pose.top}px`;
-    box.style.width = `${pose.width}px`;
-    box.style.height = `${Math.min(pose.height, window.innerHeight - pose.top)}px`;
-    marker.hidden = !cursor;
-    if (cursor) {
-      marker.style.left = `${cursor.x}px`;
-      marker.style.top = `${cursor.y}px`;
-    }
-    const mode = isOverlay ? (result.hit ? "interactive" : "click-through") : "preview";
-    info.textContent = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${result.hit ? "HIT" : "MISS"}  ${mode}\n` +
-      `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;
-  };
-}
-
 async function animateMiso() {
   let cursor: SpritePoint | null = null;
   let pose: SpritePose | undefined;
@@ -128,38 +74,45 @@ async function animateMiso() {
   if (!isOverlay) document.documentElement.addEventListener("pointerleave", () => updateCursor(null));
 
   const atlas = await loadAtlas();
+  const interactions = validateInteractions(atlas.interactions, atlas);
+  if (!interactions) console.warn("Missing or invalid miso-interactions.json. Using silhouette hits only.");
   const sheet = await loadSheet();
   const source = new OffscreenCanvas(sheet.naturalWidth, sheet.naturalHeight).getContext("2d")!;
   source.drawImage(sheet, 0, 0);
   const masks = cacheAlphaMasks(atlas, source.getImageData(0, 0, sheet.naturalWidth, sheet.naturalHeight));
   const context = canvas.getContext("2d")!;
   context.imageSmoothingEnabled = false;
-  const debug = debugHit ? createHitDebug() : undefined;
+  const debug = debugHit || debugZones ? createDebugView(interactions) : undefined;
+  const clocks = Object.fromEntries(animationNames.map(name =>
+    [name, createFrameClock(atlas.animations[name])]
+  )) as Record<AnimationName, FrameClock>;
+  let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
+
+  function query(point: SpritePoint | null, pose: SpritePose) {
+    return queryAnatomy(point, pose, masks.get(pose.frame)!, interactions,
+      { x: window.screenX, y: window.screenY });
+  }
 
   function updateHit() {
     if (!pose || (!cursor && !interactive && !debug)) return;
-    const alpha = masks.get(pose.frame)!;
-    const result = hitTest(cursor, pose, alpha);
+    const result = query(cursor, pose);
+    // Nose proximity is informational. Only opaque pixels change mouse routing.
     if (isOverlay && result.hit !== interactive) {
       interactive = result.hit;
       setMisoInteractive(interactive);
     }
-    debug?.(pose, alpha, cursor, result);
+    debug?.(pose, masks.get(pose.frame)!, result, inspection);
   }
 
-  if (debug) {
+  if (debugHit || debugZones) {
     window.addEventListener("click", event => {
       if (!pose) return;
-      const result = hitTest({ x: event.clientX, y: event.clientY }, pose, masks.get(pose.frame)!);
+      const result = query({ x: event.clientX, y: event.clientY }, pose);
       if (result.hit) console.info("[Miso click] " + JSON.stringify(result));
     });
   }
 
-  const animations = {
-    idle: frameAtTime(atlas.animations.idle),
-    walk: frameAtTime(atlas.animations.walk),
-  };
-  let state: keyof typeof animations = "idle";
+  let state: "idle" | "walk" = "idle";
   let elapsed = 0;
   let previousTime: number | undefined;
   let direction = 1;
@@ -169,20 +122,30 @@ async function animateMiso() {
   let top = 0;
   let size = 0;
 
-  function render(frameIndex: number) {
-    const frame = atlas.animations[state].frames[frameIndex];
-    const facing = direction === 1 ? "right" : "left";
+  function render(animation: AnimationName, frameIndex: number) {
+    const frame = atlas.animations[animation].frames[frameIndex];
+    const facing = inspection?.facing ?? (direction === 1 ? "right" : "left");
+    const offset = inspection ? (window.innerWidth - size) / 2 : x;
     if (frame !== pose?.frame) {
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(sheet, ...frame.rect, 0, 0, canvas.width, canvas.height);
     }
     // Scale around the canvas center so a turn keeps the same position.
-    canvas.style.transform = `translateX(${x}px) scaleX(${direction})`;
-    pose = { animation: state, frameIndex, facing, frame, left: x, top, width: size, height: size };
+    canvas.style.transform = `translateX(${offset}px) scaleX(${facing === "right" ? 1 : -1})`;
+    pose = { animation, frameIndex, facing, frame, left: offset, top, width: size, height: size };
     updateHit();
   }
 
   function resize() {
+    if (inspection) {
+      size = Math.min(108 * inspection.zoom, window.innerWidth, Math.max(1, window.innerHeight - 76));
+      canvas.style.width = `${size}px`;
+      top = (window.innerHeight - size) / 2 + 8;
+      canvas.style.top = `${top}px`;
+      render(inspection.animation, inspection.frameIndex);
+      return;
+    }
+    canvas.style.width = "";
     size = canvas.clientWidth;
     const available = window.innerWidth - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
@@ -197,14 +160,37 @@ async function animateMiso() {
     const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
     top = Math.max(0, floor - pawOffset);
     canvas.style.top = `${top}px`;
-    if (pose) render(pose.frameIndex);
+    render(state, clocks[state].indexAt(elapsed));
   }
   resize();
   window.addEventListener("resize", resize);
 
+  if (!isOverlay) {
+    const keys = document.querySelector<HTMLElement>("#inspection-keys")!;
+    keys.hidden = !inspection;
+    window.addEventListener("keydown", event => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (key === "i" && !inspection) inspection = new FrameInspector(clocks);
+      else if (key === "escape" && inspection) inspection = undefined;
+      else if (!inspection?.handleKey(key)) return;
+      event.preventDefault();
+      keys.hidden = !inspection;
+      resize();
+    });
+  }
+
   function animate(now: number) {
     const delta = now - (previousTime ?? now);
     previousTime = now;
+    if (inspection) {
+      inspection.advance(delta);
+      if (inspection.frameIndex !== pose?.frameIndex || inspection.animation !== pose.animation) {
+        render(inspection.animation, inspection.frameIndex);
+      }
+      requestAnimationFrame(animate);
+      return;
+    }
     elapsed += delta;
 
     if (state === "walk") {
@@ -221,9 +207,9 @@ async function animateMiso() {
       elapsed = 0;
     }
 
-    const frameIndex = animations[state](elapsed);
+    const frameIndex = clocks[state].indexAt(elapsed);
     if (frameIndex !== pose?.frameIndex || state !== pose.animation || x !== pose.left) {
-      render(frameIndex);
+      render(state, frameIndex);
     }
 
     requestAnimationFrame(animate);

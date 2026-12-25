@@ -58,15 +58,21 @@ function cacheAlphaMasks(atlas: SpriteMetadata, sheet: ImageData) {
 function hitTest(cursor: SpritePoint | null, pose: SpritePose, alpha: Uint8Array) {
   const { animation, frameIndex, facing, left, top, width, height } = pose;
   const local = cursor && { x: cursor.x - left, y: cursor.y - top };
-  const state = { animation, frameIndex, facing, local };
-  if (!local || local.x < 0 || local.y < 0 || local.x >= width || local.y >= height) {
+  if (!local) return { animation, frameIndex, facing, local, sprite: null, source: null, hit: false };
+
+  // Keep continuous frame coordinates outside the canvas for proximity queries.
+  const [, , frameWidth, frameHeight] = pose.frame.rect;
+  const u = local.x * frameWidth / width;
+  const v = local.y * frameHeight / height;
+  const sprite = { x: (facing === "left" ? frameWidth - u : u) - 0.5, y: v - 0.5 };
+  const state = { animation, frameIndex, facing, local, sprite };
+  if (local.x < 0 || local.y < 0 || local.x >= width || local.y >= height) {
     return { ...state, source: null, hit: false };
   }
 
   // Both the cursor and the displayed bounds are in logical pixels, even on HiDPI.
-  const [, , frameWidth, frameHeight] = pose.frame.rect;
-  const column = Math.floor(local.x * frameWidth / width);
+  const column = Math.floor(u);
   const x = facing === "left" ? frameWidth - 1 - column : column;
-  const y = Math.floor(local.y * frameHeight / height);
+  const y = Math.floor(v);
   return { ...state, source: { x, y }, hit: alpha[y * frameWidth + x] >= alphaThreshold };
 }

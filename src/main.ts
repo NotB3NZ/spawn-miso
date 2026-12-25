@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const preview = process.argv.includes("--preview");
 const debugHit = !app.isPackaged && process.argv.includes("--debug-hit");
+const debugZones = !app.isPackaged && process.argv.includes("--debug-zones");
 
 if (process.argv.includes("--quit-on-stdin-end")) {
   process.stdin.once("end", () => app.quit());
@@ -18,7 +19,7 @@ if (!preview && process.platform === "darwin") {
 
 function overlayBounds() {
   const area = screen.getPrimaryDisplay().workArea;
-  const height = Math.min(debugHit ? 144 : 108, area.height);
+  const height = Math.min(debugHit || debugZones ? 144 : 108, area.height);
   return { x: area.x, y: area.y + area.height - height, width: area.width, height };
 }
 
@@ -131,11 +132,12 @@ app.whenReady().then(() => {
   const page = pathToFileURL(join(app.getAppPath(), "index.html"));
   page.searchParams.set("mode", preview ? "preview" : "overlay");
   if (debugHit) page.searchParams.set("debug-hit", "1");
+  if (debugZones) page.searchParams.set("debug-zones", "1");
   const window = new BrowserWindow({
     title: "Miso Spawn",
     ...(preview ? {
-      width: 240,
-      height: 200,
+      width: debugZones ? 600 : 240,
+      height: debugZones ? 536 : 200,
       useContentSize: true,
       resizable: true,
       backgroundColor: "#e5eeed",
@@ -161,8 +163,12 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("load-sprite-metadata", async event => {
     if (!isMisoFrame(event, window, page)) throw new Error("Invalid sprite metadata request");
-    const path = join(app.getAppPath(), "assets", "miso-original-sprites.json");
-    return JSON.parse(await readFile(path, "utf8"));
+    const assets = join(app.getAppPath(), "assets");
+    const [atlas, interactions] = await Promise.all([
+      readFile(join(assets, "miso-original-sprites.json"), "utf8").then(text => JSON.parse(text)),
+      readFile(join(assets, "miso-interactions.json"), "utf8").then(text => JSON.parse(text)).catch(() => null),
+    ]);
+    return { ...atlas, interactions };
   });
   window.once("closed", () => ipcMain.removeHandler("load-sprite-metadata"));
   if (!preview) configureOverlay(window, page);

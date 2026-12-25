@@ -1,0 +1,86 @@
+const zoneColors: Record<Zone, [number, number, number]> = {
+  head: [40, 95, 255],
+  back: [0, 195, 80],
+  body: [255, 213, 0],
+  tail: [151, 36, 224],
+  paws: [0, 221, 240],
+};
+
+function createDebugView(interactions: Interactions | null) {
+  const mask = document.querySelector<HTMLCanvasElement>("#hit-mask")!;
+  const box = document.querySelector<HTMLElement>("#hit-box")!;
+  const marker = document.querySelector<HTMLElement>("#hit-cursor")!;
+  const info = document.querySelector<HTMLElement>("#hit-info")!;
+  const proximity = document.querySelector<HTMLElement>("#nose-proximity")!;
+  const nose = document.querySelector<HTMLElement>("#nose-anchor")!;
+  const grab = document.querySelector<HTMLElement>("#grab-anchor")!;
+  const context = mask.getContext("2d")!;
+  const cache = new Map<SpriteFrame, ImageData>();
+  let lastFrame: SpriteFrame | undefined;
+  mask.hidden = box.hidden = info.hidden = false;
+  proximity.hidden = nose.hidden = grab.hidden = !debugZones || !interactions;
+
+  function position(element: HTMLElement, point: SpritePoint) {
+    element.style.left = `${point.x}px`;
+    element.style.top = `${point.y}px`;
+  }
+
+  function tintFrame(pose: SpritePose, alpha: Uint8Array) {
+    const cached = cache.get(pose.frame);
+    if (cached) return cached;
+    const tint = context.createImageData(mask.width, mask.height);
+    const frame = debugZones && interactions?.animations[pose.animation][pose.frameIndex];
+    const zones: Zone[] = [];
+    for (let i = 0; i < alpha.length; i++) {
+      if (alpha[i] < alphaThreshold) continue;
+      if (frame) classifyZones(frame, i % mask.width, Math.floor(i / mask.width), zones);
+      const color = frame ? zoneColors[zones[0]] : zoneColors.paws;
+      tint.data.set(color, i * 4);
+      tint.data[i * 4 + 3] = frame ? 141 : 120;
+    }
+    cache.set(pose.frame, tint);
+    return tint;
+  }
+
+  function coordinates(point: SpritePoint | null) {
+    return point ? `${point.x.toFixed(1)}, ${point.y.toFixed(1)}` : "outside";
+  }
+
+  return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult, inspection?: FrameInspector) => {
+    if (lastFrame !== pose.frame) {
+      context.putImageData(tintFrame(pose, alpha), 0, 0);
+      lastFrame = pose.frame;
+    }
+    mask.style.width = `${pose.width}px`;
+    mask.style.transform = canvas.style.transform;
+    mask.style.top = canvas.style.top;
+    box.style.left = `${pose.left}px`;
+    box.style.top = `${pose.top}px`;
+    box.style.width = `${pose.width}px`;
+    box.style.height = `${Math.min(pose.height, window.innerHeight - pose.top)}px`;
+    marker.hidden = !result.rendered;
+    if (result.rendered) position(marker, result.rendered);
+    if (debugZones && result.nose && result.grab) {
+      const tip = result.nose.rendered;
+      position(nose, tip);
+      position(grab, result.grab.rendered);
+      proximity.style.left = `${tip.x - (pose.facing === "left" ? result.reach : 0)}px`;
+      proximity.style.top = `${tip.y - result.tolerance}px`;
+      proximity.style.width = `${result.reach}px`;
+      proximity.style.height = `${result.tolerance * 2}px`;
+    }
+    const mode = isOverlay ? (result.hit ? "interactive" : "click-through") : "preview";
+    const playback = inspection ? (inspection.playing ? "playing" : "paused") : "";
+    const title = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${playback}`;
+    const hit = `${result.hit ? "HIT" : "MISS"}  ${mode}`;
+    if (debugZones) {
+      const distance = result.distanceToNose === null ? "—" : `${result.distanceToNose.toFixed(1)} px`;
+      const zone = interactions ? result.zone ?? "none" : "annotations unavailable";
+      info.textContent = `${title}  ${zone}  ${hit}\n` +
+        `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}`;
+    } else {
+      info.textContent = `${title}  ${hit}\n` +
+        `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;
+    }
+  };
+}
