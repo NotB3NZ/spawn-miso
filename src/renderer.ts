@@ -75,7 +75,7 @@ async function animateMiso() {
   let pointerId: number | null = null;
   let overlay: Viewport | undefined;
   let lastPointerTime = 0;
-  let dragged = false;
+  let clickHit: AnatomyResult | null = null;
   let previousTime: number | undefined;
 
   function viewport() {
@@ -96,13 +96,13 @@ async function animateMiso() {
     updateHit();
   }
 
-  function endGrab() {
+  function endGrab(completed = false) {
     if (pointerId === null) return;
-    advanceTo(performance.now());
+    if (!completed) advanceTo(performance.now());
     const id = pointerId;
     pointerId = null;
     buttons = 0;
-    behavior.releaseGrab();
+    behavior.releaseGrab(completed);
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     paint();
     updateHit();
@@ -124,8 +124,9 @@ async function animateMiso() {
     advanceTo(now);
     cursor = point;
     if (event.type === "pointerdown") {
-      dragged = false;
-      if (event.button === 0 && event.pointerType === "mouse" && behavior.beginGrab(pose, query(point, pose))) {
+      clickHit = null;
+      if (event.button === 0 && (buttons & 1) && event.pointerType === "mouse" &&
+          behavior.beginGrab(pose, query(point, pose))) {
         pointerId = event.pointerId;
         lastPointerTime = now;
         try {
@@ -138,9 +139,13 @@ async function animateMiso() {
       }
     } else if (pointerId !== null) {
       lastPointerTime = now;
-      if (event.type === "pointerup" || (buttons & 1)) behavior.moveGrab(point);
-      dragged ||= behavior.state === "held";
-      if (!(buttons & 1)) return endGrab();
+      const completed = event.type === "pointerup" && event.button === 0 && canvas.hasPointerCapture(pointerId);
+      if (completed || (buttons & 1)) behavior.moveGrab(point);
+      if (!(buttons & 1)) {
+        // Save the hit before the run changes the sprite and its facing.
+        if (debug && completed && behavior.pendingGrab) clickHit = query(point, pose);
+        return endGrab(completed);
+      }
     }
     paint();
     updateHit();
@@ -222,9 +227,10 @@ async function animateMiso() {
 
   if (debugHit || debugZones) {
     window.addEventListener("click", event => {
-      if (!pose || dragged) return;
-      const result = query(screenPoint(event), pose);
-      if (result.hit) console.info("[Miso click] " + JSON.stringify(result));
+      if (!pose) return;
+      const result = inspection ? query(screenPoint(event), pose) : clickHit;
+      clickHit = null;
+      if (result?.hit) console.info("[Miso click] " + JSON.stringify(result));
     });
   }
 
@@ -313,7 +319,7 @@ async function animateMiso() {
     const timersChanged = previousCooldown !== behavior.cooldown || previousState !== behavior.state ||
       previousCycles !== behavior.lickCycles || previousPlaying !== inspection?.playing ||
       previousDistance !== behavior.stroke.distance ||
-      (!inspection && (behavior.state === "investigating" || behavior.state === "petting"));
+      (!inspection && (behavior.pendingGrab || behavior.state === "investigating" || behavior.state === "petting"));
     return paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown);
   }
 

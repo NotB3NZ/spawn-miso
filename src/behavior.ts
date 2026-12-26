@@ -1,5 +1,9 @@
 const behaviorConfig = {
   walkSpeedPxPerSecond: 64,
+  runSpeedPxPerSecond: 192,
+  runDurationMs: 1500,
+  runCenterTolerancePx: 4,
+  postRunIdleMs: 1200,
   edgePauseMs: 1100,
   hoverMs: 400,
   cursorTolerancePx: 4,
@@ -13,6 +17,8 @@ const timeEpsilonMs = 1e-7;
 
 const behaviorAnimations = {
   walking: "walk",
+  running: "run",
+  postRunIdle: "idle",
   idle: "idle",
   investigating: "idle",
   licking: "lick",
@@ -66,6 +72,7 @@ class MisoBehavior {
   velocity = 0;
   floorTop = 0;
   grab: Grab | null = null;
+  lastGesture: MouseGesture = "none";
   private origin: SpritePoint = { x: 0, y: 0 };
   private size = 108;
   private heldBottom = 0;
@@ -121,6 +128,22 @@ class MisoBehavior {
     return !!this.grab && this.state !== "held";
   }
 
+  get runRemainingMs() {
+    return this.state === "running" ? Math.max(0, behaviorConfig.runDurationMs - this.elapsed) : 0;
+  }
+
+  get movementSpeed() {
+    if (this.pendingGrab || this.left === this.right) return 0;
+    if (this.state === "running") return behaviorConfig.runSpeedPxPerSecond;
+    if (this.state === "walking") return behaviorConfig.walkSpeedPxPerSecond;
+    return this.velocity;
+  }
+
+  get canQuickClick() {
+    return !this.airborne && this.state !== "running" &&
+      (!this.grab || (this.grab.runDirection !== null && this.grab.pressMs <= grabConfig.quickClickMs));
+  }
+
   get airborne() {
     return this.state === "held" || this.state === "falling";
   }
@@ -139,6 +162,7 @@ class MisoBehavior {
     if (this.state === "walking" && (left === right || this.x === this.destination)) {
       this.transition("idle");
     }
+    if (this.state === "running" && left !== right && this.x === this.destination) this.direction *= -1;
   }
 
   setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop) {
@@ -154,7 +178,7 @@ class MisoBehavior {
   }
 
   beginGrab(pose: SpritePose, result: AnatomyResult) {
-    if (this.grab || this.state === "falling" || !result.hit || !result.screen || !result.sprite) return false;
+    if (this.grab || this.state === "falling" || !result.hit || !result.screen || !result.sprite || !result.local) return false;
     this.stroke.reset();
     if (this.state === "petting") this.finishingPet = true;
     if (this.encounter) {
@@ -162,8 +186,23 @@ class MisoBehavior {
       this.encounter = null;
       this.blocked = !this.separated(pose, result.sprite);
     }
-    this.grab = { start: result.screen, cursor: result.screen, contact: result.sprite, distance: 0, pose };
+    // The projected grab reference already accounts for scale and mirroring.
+    const center = result.grab?.screen.x ?? result.screen.x - result.local.x + pose.width / 2;
+    const dx = result.screen.x - center;
+    const tolerance = behaviorConfig.runCenterTolerancePx * pose.width / this.referenceSize;
+    const away = Math.abs(dx) <= tolerance ? this.direction : dx < 0 ? 1 : -1;
+    this.grab = {
+      start: result.screen, cursor: result.screen, contact: result.sprite, distance: 0, pose,
+      pressMs: 0, runDirection: this.state === "running" ? null : away,
+    };
     return true;
+  }
+
+  private interruptInteraction() {
+    if (this.state === "licking") this.cooldown = behaviorConfig.cooldownMs;
+    this.lickOffset = this.petContact = null;
+    this.finishingLick = this.finishingPet = false;
+    this.pendingTurn = false;
   }
 
   moveGrab(cursor: SpritePoint) {
@@ -173,10 +212,7 @@ class MisoBehavior {
     grab.distance = Math.hypot(cursor.x - grab.start.x, cursor.y - grab.start.y);
     if (this.state !== "held") {
       if (grab.distance < grabConfig.thresholdPx) return;
-      if (this.state === "licking") this.cooldown = behaviorConfig.cooldownMs;
-      this.lickOffset = this.petContact = null;
-      this.finishingLick = this.finishingPet = false;
-      this.pendingTurn = false;
+      this.interruptInteraction();
       this.transition("held");
     }
     this.placeHeld();
@@ -190,9 +226,28 @@ class MisoBehavior {
     this.y = Math.max(0, Math.min(this.heldBottom, grab.cursor.y - this.origin.y - offset.y));
   }
 
-  releaseGrab() {
+  releaseGrab(completed = false) {
+    const grab = this.grab;
+    if (!grab) return;
     this.grab = null;
-    if (this.state !== "held") return;
+    if (this.state !== "held") {
+      if (!completed) {
+        this.lastGesture = "cancelled";
+      } else if (grab.pressMs > grabConfig.quickClickMs) {
+        this.lastGesture = "long hold";
+      } else {
+        this.lastGesture = "quick click";
+        // A press that began during a run cannot restart it, even if it ended during the press.
+        if (grab.runDirection !== null) {
+          this.interruptInteraction();
+          this.direction = grab.runDirection;
+          if (this.left !== this.right && this.x === this.destination) this.direction *= -1;
+          this.transition("running");
+        }
+      }
+      return;
+    }
+    this.lastGesture = "drag";
     this.velocity = 0;
     if (this.y >= this.floorTop) this.land();
     else this.transition("falling", this.elapsed);
@@ -206,6 +261,18 @@ class MisoBehavior {
 
   private get destination() {
     return this.direction === 1 ? this.right : this.left;
+  }
+
+  private run(distance: number) {
+    // Unfold the two directions into one round trip, then reflect at the edges.
+    // This also handles several turns in a single frame without resetting the animation.
+    const span = this.right - this.left;
+    if (span <= 0 || distance === 0) return;
+    const offset = this.x - this.left;
+    const phase = this.direction === 1 ? offset : 2 * span - offset;
+    const next = (phase + distance) % (2 * span);
+    this.direction = next < span ? 1 : -1;
+    this.x = this.left + (this.direction === 1 ? next : 2 * span - next);
   }
 
   private transition(state: BehaviorState, elapsed = 0) {
@@ -333,6 +400,8 @@ class MisoBehavior {
     switch (this.state) {
       case "walking":
         return Math.abs(this.destination - this.x) * 1000 / behaviorConfig.walkSpeedPxPerSecond;
+      case "running": return this.runRemainingMs;
+      case "postRunIdle": return behaviorConfig.postRunIdleMs - this.elapsed;
       case "idle":
         return this.left === this.right ? Infinity : Math.max(0, behaviorConfig.edgePauseMs - this.elapsed);
       case "investigating": return behaviorConfig.hoverMs - this.elapsed;
@@ -352,7 +421,11 @@ class MisoBehavior {
         this.x = this.destination;
         this.transition("idle");
         break;
+      case "running":
+        this.transition("postRunIdle");
+        break;
       case "idle":
+      case "postRunIdle":
       case "postLickIdle":
       case "postPetIdle":
       case "postLandingIdle":
@@ -394,12 +467,14 @@ class MisoBehavior {
   }
 
   advance(delta: number) {
-    if (this.pendingGrab) {
-      this.cooldown = Math.max(0, this.cooldown - delta);
-      return;
-    }
+    if (this.pendingGrab) this.grab!.pressMs += delta;
     // Carry unused time across boundaries so frame cadence cannot extend a pause or cooldown.
     while (delta > 0) {
+      // Freeze the pressed pose, but keep the deadline of an existing run.
+      if (this.pendingGrab && this.state !== "running") {
+        this.cooldown = Math.max(0, this.cooldown - delta);
+        return;
+      }
       if (this.state === "licking" && !this.finishingLick) {
         // Keep the non-looping frame clock on the current cycle, even after a long paint gap.
         const duration = this.clocks.lick.duration;
@@ -424,8 +499,10 @@ class MisoBehavior {
         const fall = fallStep(this.velocity, step);
         this.velocity = fall.speed;
         this.y = Math.min(this.floorTop, this.y + fall.distance);
+      } else if (this.state === "running") {
+        this.run(this.movementSpeed * step / 1000);
       } else if (this.state === "walking") {
-        this.x += this.direction * behaviorConfig.walkSpeedPxPerSecond * step / 1000;
+        this.x += this.direction * this.movementSpeed * step / 1000;
       } else if (this.encounter) {
         // A short stationary look precedes a gentle lean. No movement on a quick pass.
         const { startX, aim, limit } = this.encounter;

@@ -1,5 +1,6 @@
 const grabConfig = {
   thresholdPx: 5,
+  quickClickMs: 300,
   anchorBlendMs: 180,
   captureTimeoutMs: 30000,
   gravityPxPerSecond2: 1400,
@@ -9,11 +10,15 @@ const grabConfig = {
 
 interface Grab {
   start: SpritePoint;
+  pressMs: number;
+  runDirection: number | null;
   contact: SpritePoint;
   cursor: SpritePoint;
   distance: number;
   pose: SpritePose;
 }
+
+type MouseGesture = "none" | "quick click" | "long hold" | "drag" | "cancelled";
 
 function grabOffset(grab: Grab, anchor: Pair | undefined, size: number, elapsed: number) {
   // The original contact is continuous in sprite space, including fractional pixels.

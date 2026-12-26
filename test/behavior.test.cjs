@@ -1021,3 +1021,254 @@ test("a fall and its landing pause agree at 30–144 Hz", () => {
     }
   }
 });
+
+function quickClick(b, x = 30, y = 88, duration = 100) {
+  const { accepted } = press(b, x, y);
+  assert.equal(accepted, true);
+  b.advance(duration);
+  b.releaseGrab(true);
+}
+
+test("a completed press qualifies through 300 ms, but a longer hold or a forced release does not", () => {
+  for (const duration of [0, 299, 300, 301, 1200]) {
+    const b = create();
+    const { result } = press(b);
+    b.advance(duration);
+    b.moveGrab({ x: result.screen.x + 3, y: result.screen.y + 3 });
+    assert.equal(b.canQuickClick, duration <= 300);
+    b.releaseGrab(true);
+    assert.equal(b.state, duration <= 300 ? "running" : "idle");
+    assert.equal(b.lastGesture, duration <= 300 ? "quick click" : "long hold");
+    assert.equal(b.x, 100);
+    assert.equal(b.grab, null);
+  }
+  const b = create();
+  press(b);
+  b.advance(100);
+  b.releaseGrab();
+  assert.equal(b.lastGesture, "cancelled");
+  assert.equal(b.state, "idle");
+  b.releaseGrab(true);
+  assert.equal(b.state, "idle");
+});
+
+test("a drag remains a drag after returning to its press position, even inside the quick-click window", () => {
+  const b = create();
+  const { result } = press(b);
+  b.moveGrab({ x: result.screen.x + 3, y: result.screen.y - 4 });
+  assert.equal(b.state, "held");
+  b.advance(40);
+  b.moveGrab(result.screen);
+  b.releaseGrab(true);
+  assert.equal(b.lastGesture, "drag");
+  assert.ok(["falling", "postLandingIdle"].includes(b.state));
+  assert.equal(b.runRemainingMs, 0);
+});
+
+test("clicks run away from the press in screen space, with the current facing near the grab reference", () => {
+  for (const facing of ["right", "left"]) {
+    for (const [offset, expected] of [[-15, "right"], [-4, facing], [0, facing], [4, facing], [15, "left"]]) {
+      const b = create(facing === "right" ? 300 : 600);
+      b.advance(1100);
+      if (facing === "left") b.advance(300 / 0.064);
+      const current = pose(b);
+      const anchor = browser.queryAnatomy(null, current, opaque, interactions, origin).grab.rendered;
+      const point = { x: anchor.x + offset, y: anchor.y };
+      const result = browser.queryAnatomy(point, current, opaque, interactions, origin);
+      assert.equal(b.beginGrab(current, result), true);
+      b.advance(80);
+      b.releaseGrab(true);
+      assert.equal(b.facing, expected);
+      assert.equal(b.state, "running");
+      assert.equal(b.frameIndex, 0);
+      assert.equal(b.animation, "run");
+      assert.equal(b.runRemainingMs, 1500);
+      assert.equal(b.movementSpeed, 192);
+      b.advance(250);
+      assert.equal(b.x, 300 + (expected === "right" ? 48 : -48));
+      assert.equal(b.y, 8.5);
+    }
+  }
+});
+
+test("the original 462 ms run loop plays at full speed, then idles for exactly 1,200 ms", () => {
+  const b = create();
+  quickClick(b);
+  assert.equal(clocks.run.duration, 462);
+  assert.equal(clocks.run.loop, true);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    for (const [index, frame] of atlas.animations.run.frames.entries()) {
+      assert.equal(b.state, "running");
+      assert.equal(b.frameIndex, index);
+      b.advance(frame.durationMs - 1);
+      assert.equal(b.frameIndex, index);
+      b.advance(1);
+    }
+  }
+  b.advance(113);
+  assert.equal(b.runRemainingMs, 1);
+  assert.equal(b.state, "running");
+  b.advance(1);
+  assert.equal(b.state, "postRunIdle");
+  assert.equal(b.animation, "idle");
+  assert.equal(b.frameIndex, 0);
+  assert.equal(b.movementSpeed, 0);
+  assert.equal(b.facing, "right");
+  assert.ok(Math.abs(b.x - 388) < 1e-7);
+  b.advance(1199);
+  assert.equal(b.state, "postRunIdle");
+  b.advance(1);
+  assert.equal(b.state, "walking");
+  assert.equal(b.movementSpeed, 64);
+  b.advance(250);
+  assert.ok(Math.abs(b.x - 404) < 1e-7);
+});
+
+test("a run reflects at both edges without an idle pause or frame reset", () => {
+  const b = create(100, 100, 196);
+  quickClick(b);
+  b.advance(500);
+  assert.equal(b.state, "running");
+  assert.equal(b.x, 196);
+  assert.equal(b.facing, "left");
+  assert.equal(b.frameIndex, 0);
+  b.advance(500);
+  assert.equal(b.x, 100);
+  assert.equal(b.facing, "right");
+  assert.equal(b.frameIndex, 0);
+  b.advance(500);
+  assert.equal(b.x, 196);
+  assert.equal(b.facing, "left");
+  assert.equal(b.state, "postRunIdle");
+  b.advance(1200);
+  assert.equal(b.state, "walking");
+  assert.equal(b.facing, "left");
+  const outward = create(196, 100, 196);
+  quickClick(outward);
+  assert.equal(outward.facing, "left");
+  outward.advance(125);
+  assert.equal(outward.x, 172);
+  assert.equal(outward.frameIndex, 1);
+});
+
+test("a single large interval handles multiple turns, narrow bounds and the return to pacing", () => {
+  const narrow = create(10, 10, 17);
+  quickClick(narrow);
+  narrow.advance(1500);
+  assert.equal(narrow.x, 16);
+  assert.equal(narrow.facing, "left");
+  assert.equal(narrow.state, "postRunIdle");
+  const fixed = create(10, 10, 10);
+  quickClick(fixed);
+  fixed.advance(10000);
+  assert.equal(fixed.x, 10);
+  assert.equal(fixed.state, "idle");
+  const open = create();
+  quickClick(open);
+  open.advance(3000);
+  assert.equal(open.state, "walking");
+  assert.ok(Math.abs(open.x - 407.2) < 1e-7);
+});
+
+test("another click during a run preserves its direction and deadline, including across expiry", () => {
+  const b = create();
+  quickClick(b);
+  b.advance(350);
+  const x = b.x;
+  quickClick(b, 82, 60, 100);
+  assert.equal(b.state, "running");
+  assert.equal(b.runRemainingMs, 1050);
+  assert.equal(b.frameIndex, 5);
+  assert.equal(b.facing, "right");
+  assert.equal(b.x, x);
+  b.advance(1000);
+  quickClick(b, 82, 60, 80);
+  assert.equal(b.state, "postRunIdle");
+  assert.equal(b.runRemainingMs, 0);
+  quickClick(b, 82, 60);
+  assert.equal(b.state, "running");
+  assert.equal(b.facing, "left");
+  assert.equal(b.runRemainingMs, 1500);
+});
+
+test("running suppresses licking and petting but a drag can pick Miso up mid-run", () => {
+  const b = create();
+  quickClick(b);
+  b.advance(250);
+  assert.equal(b.eligible, false);
+  assert.equal(b.canPet, false);
+  observe(b, inFront(b));
+  for (const x of [40, 50, 40]) stroke(b, petPoint(b, x, 55));
+  assert.equal(b.state, "running");
+  assert.equal(b.stroke.reversals, 0);
+  const { result, accepted } = press(b, 75, 60);
+  assert.equal(accepted, true);
+  b.advance(50);
+  b.moveGrab({ ...result.screen, y: result.screen.y - 100 });
+  assert.equal(b.state, "held");
+  assert.equal(b.facing, "right");
+  assert.equal(b.runRemainingMs, 0);
+  b.releaseGrab(true);
+  assert.equal(b.state, "falling");
+  assert.equal(b.lastGesture, "drag");
+  b.advance(250);
+  assert.equal(b.state, "postLandingIdle");
+  quickClick(b, 75, 60);
+  assert.equal(b.state, "running");
+});
+
+test("quick clicks interrupt investigation, licking and petting while preserving cooldowns", () => {
+  const b = create();
+  observe(b, inFront(b));
+  b.advance(150);
+  quickClick(b);
+  assert.equal(b.state, "running");
+  assert.equal(b.hoverMs, 0);
+  assert.equal(b.cooldown, 0);
+
+  const licking = create();
+  observe(licking, inFront(licking));
+  licking.advance(400 + 100);
+  quickClick(licking);
+  assert.equal(licking.state, "running");
+  assert.equal(licking.cooldown, 2500);
+  licking.advance(1500);
+  assert.equal(licking.cooldown, 1000);
+  quickClick(licking, 75, 60, 50);
+  assert.equal(licking.state, "running");
+  assert.equal(licking.cooldown, 950);
+  licking.advance(950);
+  assert.equal(licking.cooldown, 0);
+
+  const petting = create();
+  startPetting(petting);
+  quickClick(petting, 80, 40);
+  assert.equal(petting.state, "running");
+  assert.equal(petting.stroke.lastStrokeMs, null);
+  assert.equal(petting.cooldown, 0);
+  assert.equal(petting.finishingPet, false);
+});
+
+test("run position, turns, frame timing and resumption agree from 30 to 144 Hz", () => {
+  for (const hz of [30, 60, 90, 120, 144]) {
+    const b = create(100, 100, 196);
+    quickClick(b);
+    let last = 0;
+    for (let i = 1; i <= 3 * hz; i++) {
+      const now = i * 1000 / hz;
+      b.advance(now - last);
+      last = now;
+      const runTime = Math.min(now, 1500);
+      const phase = runTime % 1000;
+      const expected = 100 + 0.192 * Math.min(phase, 1000 - phase) - Math.max(0, now - 2700) * 0.064;
+      assert.ok(Math.abs(b.x - expected) < 1e-6);
+      assert.equal(b.facing, phase < 500 ? "right" : "left", `${hz} Hz at ${now} ms`);
+      if (now < 1500) {
+        assert.equal(b.state, "running");
+        assert.equal(b.frameIndex, clocks.run.indexAt(now));
+      } else {
+        assert.equal(b.state, now < 2700 ? "postRunIdle" : "walking");
+      }
+    }
+  }
+});
