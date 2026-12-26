@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { request, type Status } from "../control";
+
+const { packagedExecutable } = require("../../package.json");
 
 export type Action = "start" | "stop" | "status";
 export const messages: Record<Status, string> = {
@@ -20,13 +22,18 @@ function launch() {
   if (missing) throw new Error(`Missing ${missing}. Check the project files and run npm run build.`);
 
   let executable: string;
-  try {
-    executable = require("electron");
-  } catch {
-    throw new Error("Electron is unavailable. Run npm ci in the Miso Spawn project.");
+  if (packagedExecutable) {
+    executable = join(root, packagedExecutable);
+    if (!existsSync(executable)) throw new Error("Miso Spawn is missing. Extract the complete package again.");
+  } else {
+    try {
+      executable = require("electron");
+    } catch {
+      throw new Error("Electron is unavailable. Run npm ci in the Miso Spawn project.");
+    }
   }
-  const child = spawn(executable, [root], {
-    cwd: root,
+  const child = spawn(executable, packagedExecutable ? [] : [root], {
+    cwd: packagedExecutable ? dirname(executable) : root,
     detached: true,
     stdio: "ignore",
     windowsHide: true,
@@ -88,7 +95,8 @@ export async function manage(action: Action, services = runtime, signal?: AbortS
     }
     throw new Error("The desktop overlay did not become ready in time.");
   } catch (error) {
-    const hint = action === "start" ? "Run npm run dev to see startup diagnostics." : "Check spawn-miso status and retry.";
+    const hint = action === "start" && !packagedExecutable
+      ? "Run npm run dev to see startup diagnostics." : "Check spawn-miso status and retry.";
     throw new Error(`Could not ${action} Miso. ${(error as Error).message} ${hint}`);
   }
 }

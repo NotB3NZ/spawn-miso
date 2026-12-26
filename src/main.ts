@@ -202,6 +202,7 @@ function startupFailed(error: unknown) {
 }
 
 async function openWindow() {
+  if (process.platform === "win32") app.setAppUserModelId(require("../package.json").appId);
   if (!preview) {
     control = await serve(() => app.quit());
     if (!control) return app.quit();

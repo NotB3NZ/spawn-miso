@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)
+resources="$base/Miso Spawn.app/Contents/Resources"
+# The terminal UI needs no JIT, including when the Intel runtime runs under Rosetta.
+exec "$resources/cli-runtime/node" --jitless "$resources/app/bin/spawn-miso.cjs" "$@"

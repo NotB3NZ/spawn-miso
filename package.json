@@ -1,5 +1,7 @@
 {
   "name": "miso-spawn",
+  "productName": "Miso Spawn",
+  "appId": "com.misospawn.desktop",
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.js",
@@ -11,9 +13,13 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.cjs",
     "dev": "npm run build && node dist/dev.js",
-    "dev:preview": "npm run dev -- --preview"
+    "dev:preview": "npm run dev -- --preview",
+    "package": "npm run build && node packaging/build.mjs",
+    "package:mac": "npm run build && node packaging/build.mjs mac",
+    "package:win": "npm run build && node packaging/build.mjs win"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "@types/node": "^24.19.5",
     "electron": "^45.8.2",
     "typescript": "^5.9.3"
