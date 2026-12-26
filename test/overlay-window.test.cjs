@@ -12,7 +12,7 @@ function overlayFixture() {
   const cursor = { x: 0, y: 810 };
   screen.getPrimaryDisplay = () => ({ workArea: { ...area } });
   screen.getCursorScreenPoint = () => ({ ...cursor });
-  const app = { isPackaged: false, whenReady: () => new Promise(() => {}), on() {} };
+  const app = { isPackaged: false, requestSingleInstanceLock: () => true, whenReady: () => new Promise(() => {}), on() {} };
   let time = 0;
   let sample;
   const context = vm.createContext({

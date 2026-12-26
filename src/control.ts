@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +53,21 @@ export async function request(action: "status" | "stop" = "status"): Promise<Sta
   });
 }
 
-// Only the Electron instance holding the single-instance lock may publish an endpoint.
+// Publish the complete record without replacing a concurrent launch's endpoint.
+function publish(id: string) {
+  const pending = join(directory, id + ".tmp");
+  writeFileSync(pending, id, { mode: 0o600, flag: "wx" });
+  try {
+    linkSync(pending, record);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    unlinkSync(pending);
+  }
+}
+
 export async function serve(quit: () => void) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const info = lstatSync(directory);
@@ -61,10 +75,14 @@ export async function serve(quit: () => void) {
     throw new Error("Miso's runtime directory must be private to the current user.");
   }
   const previous = session();
-  if (previous) {
-    if (await request() !== "away") throw new Error("Miso is already running.");
-    const path = address(previous);
-    if (!windows && lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
+  if (previous && await request() !== "away") return;
+  if (lstatSync(record, { throwIfNoEntry: false })) {
+    if (session() !== previous) return;
+    unlinkSync(record);
+    if (previous && !windows) {
+      const path = address(previous);
+      if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
+    }
   }
 
   const id = randomBytes(16).toString("base64url");
@@ -94,9 +112,10 @@ export async function serve(quit: () => void) {
     server.listen(address(id), resolve);
   });
   try {
-    const pending = join(directory, id + ".tmp");
-    writeFileSync(pending, id, { mode: 0o600, flag: "wx" });
-    renameSync(pending, record);
+    if (!publish(id)) {
+      server.close();
+      return;
+    }
   } catch (error) {
     server.close();
     throw error;

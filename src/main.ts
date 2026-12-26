@@ -171,14 +171,12 @@ function startupFailed(error: unknown) {
   app.exit(1);
 }
 
-app.whenReady().then(async () => {
-  // Preview windows are independent. Foreground and CLI overlays share one owner.
-  if (!preview && !app.requestSingleInstanceLock()) {
-    app.quit();
-    return;
+async function openWindow() {
+  if (!preview) {
+    control = await serve(() => app.quit());
+    if (!control) return app.quit();
+    app.once("will-quit", control.close);
   }
-  if (!preview) control = await serve(() => app.quit());
-  if (control) app.once("will-quit", control.close);
   const page = pathToFileURL(join(app.getAppPath(), "index.html"));
   page.searchParams.set("mode", preview ? "preview" : "overlay");
   if (debugHit) page.searchParams.set("debug-hit", "1");
@@ -247,6 +245,9 @@ app.whenReady().then(async () => {
     });
   }
   await window.loadURL(page.href);
-}).catch(startupFailed);
+}
 
+// Acquire the lock before Electron initializes the first window. Previews stay independent.
+if (preview || app.requestSingleInstanceLock()) app.whenReady().then(openWindow).catch(startupFailed);
+else app.quit();
 app.on("window-all-closed", () => app.quit());

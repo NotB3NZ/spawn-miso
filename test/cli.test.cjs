@@ -132,9 +132,11 @@ test("a fresh process detects a crashed endpoint and controls only the replaceme
   const server = spawn(process.execPath, ["-e", `
     const { serve } = require(process.argv[1]);
     let control;
-    serve(() => control.close()).then(value => {
-      control = value;
-      process.send("listening");
+    const start = () => serve(() => control.close());
+    Promise.all([start(), start()]).then(instances => {
+      const owners = instances.filter(Boolean);
+      control = owners[0];
+      process.send(owners.length);
       process.once("message", () => {
         control.ready();
         process.send("ready");
@@ -144,7 +146,7 @@ test("a fresh process detects a crashed endpoint and controls only the replaceme
   `, controlPath], { env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
   t.after(() => { if (server.exitCode === null) server.kill(); });
   const exited = once(server, "exit");
-  assert.equal((await once(server, "message"))[0], "listening");
+  assert.equal((await once(server, "message"))[0], 1, "concurrent starts must elect a single owner");
   assert.equal(cli("status").stdout.trim(), "Miso is starting.");
   server.send("ready");
   assert.equal((await once(server, "message"))[0], "ready");
