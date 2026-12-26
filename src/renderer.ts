@@ -7,8 +7,9 @@ interface Viewport extends SpritePoint {
 }
 
 declare function onOverlayCursor(callback: (point: SpritePoint | null) => void, interrupted: () => void,
-                                 boundsChanged: (bounds: Viewport) => void): void;
-declare function setMisoInteractive(hit: boolean, capture: boolean, airborne: boolean): void;
+                                 boundsChanged: (bounds: Viewport, size: number) => void): void;
+declare function setMisoInteractive(hit: boolean, capture: boolean, airborne: boolean, size: number): void;
+declare function onMisoPreferences(apply: (preferences: OverlayMetadata["preferences"]) => Promise<string>): void;
 
 const canvas = document.querySelector("canvas")!;
 const options = new URLSearchParams(window.location.search);
@@ -99,14 +100,19 @@ async function animateMiso() {
     updateHit();
   }
 
-  function endGrab(completed = false) {
+  function releaseCapture() {
     if (pointerId === null) return;
-    if (!completed) advanceTo(performance.now(), false);
     const id = pointerId;
     pointerId = null;
     captureMismatchSince = null;
-    behavior.releaseGrab(completed);
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  }
+
+  function endGrab(completed = false) {
+    if (pointerId === null) return;
+    if (!completed) advanceTo(performance.now(), false);
+    behavior.releaseGrab(completed);
+    releaseCapture();
     paint();
     updateHit();
   }
@@ -177,9 +183,14 @@ async function animateMiso() {
   }
 
   // Captured pointer events carry button state and take precedence over sampled cursor positions.
-  if (isOverlay) onOverlayCursor(sampleCursor, interrupt, bounds => {
+  if (isOverlay) onOverlayCursor(sampleCursor, interrupt, (bounds, stripSize) => {
     overlay = bounds;
+    if (stripSize !== undefined) confirmedSize = stripSize;
     if (pose) resize();
+    if (confirmedSize === requestedSize && onResize) {
+      onResize();
+      onResize = undefined;
+    }
   });
   if (isOverlay) {
     // Native file drags can enter an interactive pixel without any pointermove.
@@ -241,6 +252,10 @@ async function animateMiso() {
   )) as Record<AnimationName, FrameClock>;
   const { preferences } = atlas;
   const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - preferences.size) / 2, masks, preferences);
+  let desiredSize = preferences.size;
+  let requestedSize = desiredSize;
+  let confirmedSize = desiredSize;
+  let onResize: (() => void) | undefined;
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
@@ -252,11 +267,13 @@ async function animateMiso() {
   function updateRouting(hit: boolean) {
     const capture = pointerId !== null;
     const acceptsInput = capture || (behavior.acceptsClicks && !buttons && hit);
-    if (isOverlay && (acceptsInput !== interactive || capture !== capturing || behavior.airborne !== expanded)) {
+    const resizePending = behavior.canResize && desiredSize !== requestedSize;
+    if (isOverlay && (resizePending || acceptsInput !== interactive || capture !== capturing || behavior.airborne !== expanded)) {
+      if (resizePending) requestedSize = desiredSize;
       interactive = acceptsInput;
       capturing = capture;
       expanded = behavior.airborne;
-      setMisoInteractive(interactive, capturing, expanded);
+      setMisoInteractive(interactive, capturing, expanded, requestedSize);
     }
   }
 
@@ -332,7 +349,7 @@ async function animateMiso() {
     }
     const area = viewport();
     const availableHeight = isOverlay ? area.height : area.height * 0.72 * canvas.height / atlas.floorY;
-    size = Math.min(preferences.size, area.width, availableHeight);
+    size = Math.min(confirmedSize, area.width, availableHeight);
     canvas.style.width = `${size}px`;
     const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
@@ -350,7 +367,24 @@ async function animateMiso() {
     updateHit();
   }
   resize();
-  if (isOverlay) reportMisoPaint(true);
+  if (isOverlay) {
+    onMisoPreferences(async next => {
+      // Integrate the interval before the edit at the old speed. Subsequent
+      // frames use the new speed without restarting the animation clock.
+      advanceTo(performance.now(), false);
+      const finishing = behavior.applyPreferences(next);
+      if (!behavior.grab) releaseCapture();
+      desiredSize = next.size;
+      const resizing = desiredSize !== confirmedSize;
+      const deferred = resizing && !behavior.canResize;
+      const resized = resizing && !deferred ? new Promise<void>(resolve => { onResize = resolve; }) : undefined;
+      paint();
+      updateHit();
+      await resized;
+      return deferred || finishing ? "deferred" : "applied";
+    });
+    reportMisoPaint(true);
+  }
   window.addEventListener("resize", resize);
 
   if (!isOverlay) {

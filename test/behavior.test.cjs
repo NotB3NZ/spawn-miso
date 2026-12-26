@@ -29,6 +29,112 @@ function create(x = 100, left = 6, right = 600, preferences = defaults()) {
   return behavior;
 }
 
+test("live speed changes retain animation time, direction and the original running deadline", () => {
+  const b = create(100, 6, 900);
+  b.advance(1350);
+  const before = [b.frameIndex, b.elapsed, b.facing];
+  b.applyPreferences({ ...defaults(), walkingSpeed: 160 });
+  assert.deepEqual([b.frameIndex, b.elapsed, b.facing], before);
+  const x = b.x;
+  b.advance(250);
+  assert.equal(b.x, x + 40);
+  press(b, 30);
+  b.releaseGrab(true);
+  b.advance(500);
+  const running = [b.frameIndex, b.elapsed, b.facing, b.runRemainingMs];
+  const started = b.x;
+  const next = { ...defaults(), runningSpeed: 320 };
+  next.interactions.zoomies = false;
+  assert.equal(b.applyPreferences(next), true);
+  assert.deepEqual([b.frameIndex, b.elapsed, b.facing, b.runRemainingMs], running);
+  b.advance(1000);
+  assert.equal(b.x, started + 320);
+  assert.equal(b.state, "postRunIdle");
+  press(b, 30);
+  b.releaseGrab(true);
+  assert.equal(b.state, "postRunIdle");
+});
+
+test("disabling licking cancels the investigation and lets only the active cycle finish", () => {
+  const disabled = defaults();
+  disabled.interactions.licking = false;
+  const pending = create();
+  const nose = inFront(pending);
+  observe(pending, nose);
+  pending.advance(200);
+  pending.applyPreferences(disabled);
+  assert.equal(pending.state, "idle");
+  pending.applyPreferences(defaults());
+  observe(pending, nose);
+  assert.equal(pending.state, "idle");
+  observe(pending, null);
+  observe(pending, inFront(pending));
+  assert.equal(pending.state, "investigating");
+
+  const active = create();
+  observe(active, inFront(active));
+  active.advance(400 + 210);
+  assert.equal(active.state, "licking");
+  assert.equal(active.applyPreferences(disabled), true);
+  active.applyPreferences(defaults());
+  active.advance(clocks.lick.duration - 211);
+  assert.equal(active.state, "licking");
+  active.advance(1);
+  assert.equal(active.state, "postLickIdle");
+  assert.equal(active.lickCycles, 1);
+  assert.equal(active.cooldown, 2500);
+});
+
+test("petting toggle discards a partial stroke and never repeats an interrupted cycle", () => {
+  const disabled = defaults();
+  disabled.interactions.petting = false;
+  const b = create();
+  const a = petPoint(b, 44, 56);
+  const c = petPoint(b, 54, 56);
+  stroke(b, a);
+  stroke(b, c);
+  b.applyPreferences(disabled);
+  b.applyPreferences(defaults());
+  stroke(b, a);
+  assert.equal(b.state, "idle");
+  stroke(b, c);
+  stroke(b, a);
+  assert.equal(b.state, "petting");
+  b.advance(120);
+  assert.equal(b.applyPreferences(disabled), true);
+  b.applyPreferences(defaults());
+  assert.equal(b.finishingPet, true);
+  b.advance(clocks.petted.duration - 120);
+  assert.equal(b.state, "postPetIdle");
+});
+
+test("changing click permissions cannot revive an abandoned press", () => {
+  const noDrag = defaults();
+  noDrag.interactions.dragging = false;
+  const noRun = defaults();
+  noRun.interactions.zoomies = false;
+  const pending = create();
+  press(pending);
+  pending.applyPreferences(noDrag);
+  assert.equal(pending.grab, null);
+  assert.equal(pending.lastGesture, "cancelled");
+  pending.applyPreferences(defaults());
+  pending.releaseGrab(true);
+  assert.equal(pending.state, "idle");
+  press(pending);
+  pending.applyPreferences(noRun);
+  pending.applyPreferences(defaults());
+  pending.releaseGrab(true);
+  assert.equal(pending.state, "idle");
+  pending.applyPreferences(noDrag);
+  const { result } = press(pending);
+  pending.applyPreferences(defaults());
+  pending.moveGrab({ ...result.screen, x: result.screen.x + 20 });
+  assert.equal(pending.airborne, false);
+  pending.releaseGrab(true);
+  assert.equal(pending.state, "idle");
+});
+
 test("configured speeds control distance and edge timing at different frame rates", () => {
   for (const hz of [30, 60, 144]) {
     const settings = { ...defaults(), walkingSpeed: 80, runningSpeed: 240 };

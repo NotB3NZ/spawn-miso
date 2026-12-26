@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { execFile, spawnSync } = require("node:child_process");
-const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, utimesSync } = require("node:fs");
+const { randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -139,4 +140,34 @@ test("simultaneous first-run edits publish complete JSON and retain every indepe
     interactions: { licking: false, petting: false, dragging: false, zoomies: false },
   });
   assert.deepEqual(readdirSync(dir), ["config.json"]);
+});
+
+test("a crashed writer's exact lock is recovered by competing editors", async t => {
+  const { dir, file, env, show } = fixture(t);
+  const lock = file + ".lock";
+  const crashed = spawnSync(process.execPath, ["-e",
+    "require(process.argv[1]).withLock(process.argv[2], async () => process.exit(0))",
+    require.resolve("../dist/lock.js"), lock], { env });
+  assert.equal(crashed.status, 0);
+  assert.equal(readdirSync(lock).length, 1);
+  await Promise.all([["size", "72"], ["walkingSpeed", "100"]].map(edit =>
+    run(process.execPath, [bin, "config", "set", ...edit], { env, timeout: 8000 })));
+  assert.deepEqual(show(), { ...defaults(), size: 72, walkingSpeed: 100 });
+  assert.deepEqual(readdirSync(dir), ["config.json"]);
+});
+
+test("old locks with a live owner or no owner evidence are never stolen", async t => {
+  const { file, env } = fixture(t);
+  const lock = file + ".lock";
+  for (const owner of [true, false]) {
+    mkdirSync(lock);
+    if (owner) writeFileSync(join(lock, process.pid + "-" + randomUUID()), "");
+    utimesSync(lock, 0, 0);
+    const waiting = run(process.execPath, [bin, "config", "set", "size", "72"], { env, timeout: 8000 });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal(readdirSync(lock).length, owner ? 1 : 0);
+    assert.equal(existsSync(file), owner ? false : true);
+    rmSync(lock, { recursive: true });
+    await waiting;
+  }
 });

@@ -30,6 +30,9 @@ async function overlay(preferences = defaults()) {
   let onBounds;
   let sample;
   let interrupt;
+  let apply;
+  let stripSize = preferences.size;
+  const sizes = [];
   const routes = [];
   const context = vm.createContext({
     window, document, URL, URLSearchParams, console,
@@ -37,8 +40,16 @@ async function overlay(preferences = defaults()) {
     requestAnimationFrame: callback => { paint = callback; },
     loadSpriteMetadata: async () => ({ ...atlas, interactions, preferences }),
     reportMisoPaint: success => assert.equal(success, true),
+    onMisoPreferences: callback => { apply = callback; },
     onOverlayCursor: (cursor, cancel, bounds) => { sample = cursor; interrupt = cancel; onBounds = bounds; },
-    setMisoInteractive: (hit, capture, airborne) => routes.push({ hit, capture, airborne }),
+    setMisoInteractive: (hit, capture, airborne, size) => {
+      routes.push({ hit, capture, airborne });
+      if (!airborne && size !== stripSize) {
+        sizes.push(size);
+        stripSize = size;
+        onBounds({ x: -200, y: 650 + preferences.size - size, width: 600, height: size }, size);
+      }
+    },
     Image: class {
       naturalWidth = sheet.width;
       naturalHeight = sheet.height;
@@ -63,8 +74,72 @@ async function overlay(preferences = defaults()) {
     window.dispatchEvent(event);
   }
   tick(0);
-  return { canvas, window, document, routes, tick, pointer, onBounds, interrupt, sample };
+  return { canvas, window, document, routes, tick, pointer, onBounds, interrupt, sample, apply, sizes };
 }
+
+test("a live resize preserves the horizontal center, uses the new floor and restores defaults in place", async () => {
+  const { canvas, apply, tick, pointer, routes } = await overlay();
+  const before = canvas.source;
+  const center = () => parseFloat(canvas.style.transform.slice("translateX(".length)) + parseFloat(canvas.style.width) / 2;
+  const started = center();
+  const changed = { ...defaults(), size: 216, walkingSpeed: 120 };
+  changed.interactions.dragging = changed.interactions.zoomies = false;
+  assert.equal(await apply(changed), "applied");
+  assert.equal(center(), started);
+  assert.equal(canvas.style.width, "216px");
+  assert.equal(parseFloat(canvas.style.top) + atlas.floorY, 212);
+  assert.equal(canvas.source, before);
+  pointer("pointermove", 300, 100, 0);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.at(-1).hit, false);
+  tick(1200);
+  assert.equal(center(), started + 12);
+  assert.equal(await apply(defaults()), "applied");
+  assert.equal(center(), started + 12);
+  assert.equal(canvas.style.width, "108px");
+  pointer("pointermove", 300, 55, 0);
+  assert.equal(routes.at(-1).hit, true);
+  tick(100);
+  assert.ok(Math.abs(center() - started - 18.4) < 1e-6);
+});
+
+test("pending presses defer the resize and cancellation releases capture without a click", async () => {
+  const { canvas, pointer, apply, tick } = await overlay();
+  pointer("pointerdown", 300, 55);
+  assert.equal(await apply({ ...defaults(), size: 54 }), "deferred");
+  assert.equal(canvas.style.width, "108px");
+  const changed = { ...defaults(), size: 144 };
+  changed.interactions.dragging = false;
+  assert.equal(await apply(changed), "applied");
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(canvas.style.width, "144px");
+  pointer("pointerup", 300, 55, 0);
+  const initial = canvas.style.transform;
+  tick(200);
+  assert.equal(canvas.style.transform, initial);
+});
+
+test("the last deferred size wins across a forced release, falling and landing", async () => {
+  const { canvas, pointer, onBounds, apply, tick, routes, sizes } = await overlay();
+  pointer("pointerdown", 300, 55);
+  pointer("pointermove", 300, 10);
+  onBounds({ x: -200, y: 0, width: 600, height: 758 }, 108);
+  pointer("pointermove", 300, 150);
+  tick(200);
+  assert.equal(await apply({ ...defaults(), size: 54 }), "deferred");
+  const disabled = { ...defaults(), size: 144 };
+  disabled.interactions.dragging = false;
+  assert.equal(await apply(disabled), "deferred");
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.at(-1).airborne, true);
+  assert.equal(await apply({ ...defaults(), size: 216 }), "deferred");
+  assert.equal(canvas.style.width, "108px");
+  tick(2000);
+  assert.equal(routes.at(-1).airborne, false);
+  assert.equal(canvas.style.width, "216px");
+  assert.equal(parseFloat(canvas.style.top) + atlas.floorY, 212);
+  assert.deepEqual(sizes, [216]);
+});
 
 test("the configured sprite fits the floor and preserves the opaque hit region at both size limits", async () => {
   for (const size of [54, 216]) {

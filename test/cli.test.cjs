@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
-const { spawn, spawnSync } = require("node:child_process");
+const { execFile, spawn, spawnSync } = require("node:child_process");
+const { promisify } = require("node:util");
 const { once } = require("node:events");
-const { copyFileSync, mkdtempSync, rmSync } = require("node:fs");
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { after, test } = require("node:test");
@@ -156,4 +157,69 @@ test("a fresh process detects a crashed endpoint and controls only the replaceme
   assert.equal(cli("stop").stdout.trim(), "Miso is away.");
   assert.deepEqual(await exited, [0, null]);
   assert.equal(cli("stop").stdout.trim(), "Miso is already away.");
+});
+
+test("separate terminals serialize live reloads and report the renderer's actual result", { timeout: 10000 }, async t => {
+  const controlPath = require.resolve("../dist/control.js");
+  const configPath = require.resolve("../dist/config.js");
+  const snapshot = join(temp, "applied.json");
+  const server = spawn(process.execPath, ["-e", `
+    const { serve } = require(process.argv[1]);
+    const { readPreferences } = require(process.argv[2]);
+    const { writeFileSync } = require("node:fs");
+    let control;
+    let busy = false;
+    serve(() => control.close()).then(instance => {
+      control = instance;
+      control.ready(async () => {
+        if (busy) throw new Error("Concurrent reload");
+        busy = true;
+        const { preferences } = await readPreferences();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        busy = false;
+        if (preferences.size === 54) throw new Error("Renderer unreachable");
+        writeFileSync(process.argv[3], JSON.stringify(preferences));
+        return preferences.size === 216 ? "deferred" : "applied";
+      });
+      process.send("ready");
+      process.disconnect();
+    });
+  `, controlPath, configPath, snapshot], { env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  t.after(() => { if (server.exitCode === null) server.kill(); });
+  const exited = once(server, "exit");
+  assert.equal((await once(server, "message"))[0], "ready");
+  assert.equal(cli("status").stdout.trim(), "Miso is roaming.");
+  assert.match(cli("config", "set", "size", "216").stdout, /awaiting a safe transition/);
+  assert.match(cli("config", "set", "size", "54").stdout, /live application could not be confirmed/);
+  assert.equal(JSON.parse(cli("config", "show").stdout).size, 54);
+  assert.match(cli("config", "reset").stdout, /applied immediately/);
+  const results = await Promise.all([["size", "144"], ["walkingSpeed", "80"], ["runningSpeed", "240"],
+    ["interactions.licking", "false"]].map(edit => promisify(execFile)(process.execPath,
+    [bin, "config", "set", ...edit], { env, cwd: temp, timeout: 5000 })));
+  for (const result of results) assert.match(result.stdout, /applied immediately/);
+  const latest = JSON.parse(cli("config", "show").stdout);
+  assert.deepEqual(JSON.parse(readFileSync(snapshot)), latest);
+  assert.equal(latest.size, 144);
+  assert.equal(latest.runningSpeed, 240);
+  assert.equal(latest.walkingSpeed, 80);
+  assert.equal(latest.interactions.licking, false);
+  assert.equal(cli("stop").stdout.trim(), "Miso is away.");
+  assert.deepEqual(await exited, [0, null]);
+});
+
+test("a corrupt discovery record is replaced without signaling any process", () => {
+  const controlPath = require.resolve("../dist/control.js");
+  mkdirSync(join(temp, "run"), { recursive: true, mode: 0o700 });
+  const record = join(temp, "run", "instance");
+  writeFileSync(record, "not an endpoint");
+  assert.equal(cli("status").stdout.trim(), "Miso is away.");
+  const result = spawnSync(process.execPath, ["-e", `
+    require(process.argv[1]).serve(() => {}).then(control => {
+      if (!control) throw Error("No owner");
+      control.ready();
+      control.close();
+    });
+  `, controlPath], { env, timeout: 5000 });
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(cli("status").stdout.trim(), "Miso is away.");
 });

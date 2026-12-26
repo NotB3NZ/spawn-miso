@@ -137,10 +137,9 @@ export async function menu(version: string, commands: string[][], directConfig =
         customize = undefined;
         void update("status").catch(fail);
       } else if (result instanceof Promise) {
-        busy = true;
+        render();
         void result.then(() => {
-          busy = false;
-          if (!closed) render();
+          if (!closed && customize) render();
         }).catch(fail);
       } else render();
       return;

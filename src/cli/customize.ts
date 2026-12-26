@@ -36,6 +36,7 @@ export class Customize {
   private choice = 0;
   private input = "";
   private message = "";
+  private saving = false;
 
   constructor(private preferences: Preferences, private warnings: string[]) {}
 
@@ -81,6 +82,8 @@ export class Customize {
   }
 
   private async save(key?: string, value?: string) {
+    this.saving = true;
+    this.message = "Saving preferences...";
     try {
       const result = await saveSettings(key && value !== undefined ? { key, value } : undefined);
       this.preferences = result.preferences;
@@ -89,13 +92,16 @@ export class Customize {
       this.message = result.message;
     } catch (error) {
       this.message = (error as Error).message;
+    } finally {
+      this.saving = false;
     }
   }
 
   // Return true only when the user leaves the customization screen.
   handle(input: string, key: Key) {
     const name = key.name;
-    this.message = "";
+    if (this.saving && name === "return") return false;
+    if (!this.saving) this.message = "";
     if (name === "escape") {
       if (this.screen === "list") return true;
       this.screen = this.screen === "number" ? "presets" : "list";
