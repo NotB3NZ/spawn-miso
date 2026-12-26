@@ -5,7 +5,7 @@ const behaviorConfig = {
   cursorTolerancePx: 4,
   postLickIdleMs: 1200,
   cooldownMs: 2500,
-  maxAdjustmentPx: 8,
+  maxAdjustmentPx: 24,
   adjustmentDelayMs: 120,
 };
 
@@ -21,9 +21,19 @@ type BehaviorState = keyof typeof behaviorAnimations;
 interface Encounter {
   cursor: SpritePoint;
   startX: number;
-  targetX: number;
+  aim: { targetX: number; verticalError: number };
+  limit: number;
   resume: "walking" | "idle";
   resumeElapsed: number;
+}
+
+function lickAim(pose: SpritePose, result: AnatomyResult) {
+  if (!result.screen || !result.lickTip) return null;
+  const tip = result.lickTip.screen;
+  return {
+    targetX: pose.left + (result.screen.x - tip.x),
+    verticalError: result.screen.y - tip.y,
+  };
 }
 
 // The union of all pacing poses stays fixed in sprite space as the nose bobs.
@@ -45,18 +55,22 @@ class MisoBehavior {
   state: BehaviorState = "idle";
   elapsed = 0;
   cooldown = 0;
+  lickCycles = 0;
+  finishingLick = false;
   private direction = 1;
   private left = 0;
   private right = 0;
   private encounter: Encounter | null = null;
+  private lickOffset: SpritePoint | null = null;
+  private turnAfterLick = false;
   private blocked = false;
   private readonly bounds;
-  private readonly tongue;
+  private readonly referenceSize;
 
   constructor(private clocks: Record<AnimationName, FrameClock>, interactions: Interactions | null,
               public x: number) {
-    this.bounds = interactions && encounterBounds(interactions);
-    this.tongue = interactions?.animations.lick.find(frame => frame.tongue)?.tongue;
+    this.bounds = interactions?.animations.lick[3]?.tongue ? encounterBounds(interactions) : null;
+    this.referenceSize = interactions?.noseProximity.referenceSize ?? 108;
   }
 
   get facing() {
@@ -90,7 +104,6 @@ class MisoBehavior {
     this.x = this.clamp(this.x);
     if (this.encounter) {
       this.encounter.startX = this.clamp(this.encounter.startX);
-      this.encounter.targetX = this.clamp(this.encounter.targetX);
     }
     if (this.state === "walking" && (left === right || this.x === this.destination)) {
       this.transition("idle");
@@ -111,8 +124,10 @@ class MisoBehavior {
       this.transition("idle");
       return;
     }
-    if (this.x === this.left) this.direction = 1;
-    if (this.x === this.right) this.direction = -1;
+    // An investigation can back away from the edge during a turn pause.
+    if (this.x === this.destination || (this.state === "postLickIdle" && this.turnAfterLick)) {
+      this.direction *= -1;
+    }
     this.transition("walking");
   }
 
@@ -124,32 +139,59 @@ class MisoBehavior {
       cursor.y < this.bounds.top - marginY || cursor.y > this.bounds.bottom + marginY;
   }
 
+  lickRegion(result: AnatomyResult) {
+    if (!result.lickTip) return null;
+    const tip = result.lickTip.rendered;
+    const margin = behaviorConfig.cursorTolerancePx;
+    // Include the unavoidable gap at a screen edge or from the change in nose height.
+    // The offset is fixed at contact, so later cursor movement cannot grow the region.
+    const dx = this.lickOffset?.x ?? 0;
+    const dy = this.lickOffset?.y ?? 0;
+    const left = tip.x + Math.min(0, dx) - margin;
+    const right = tip.x + Math.max(0, dx) + margin;
+    const top = tip.y + Math.min(-result.tolerance, dy - margin);
+    const bottom = tip.y + Math.max(result.tolerance, dy + margin);
+    const cursor = result.rendered;
+    const withinReach = !!cursor && cursor.x >= left && cursor.x <= right &&
+      cursor.y >= top && cursor.y <= bottom;
+    return { left, right, top, bottom, withinReach };
+  }
+
   // Called for cursor events and pose changes. Return true when the displayed pose must change.
   observe(pose: SpritePose, result: AnatomyResult) {
     if (this.encounter) {
       const { cursor, resume, resumeElapsed } = this.encounter;
       // Fractional screen coordinates can round an exact 4 px displacement slightly upward.
-      if (result.screen && Math.hypot(result.screen.x - cursor.x, result.screen.y - cursor.y)
-          <= behaviorConfig.cursorTolerancePx + 1e-7) return false;
+      const aim = lickAim(pose, result);
+      if (aim && result.screen && Math.hypot(result.screen.x - cursor.x, result.screen.y - cursor.y)
+          <= behaviorConfig.cursorTolerancePx + 1e-7) {
+        this.encounter.aim = aim;
+        return false;
+      }
       this.encounter = null;
       this.transition(resume, resumeElapsed);
       this.blocked = !this.separated(pose, result.sprite);
       return true;
     }
-    if (this.state !== "idle" && this.state !== "walking") return false;
-    if (this.blocked && this.separated(pose, result.sprite)) this.blocked = false;
-    if (!this.eligible || !result.noseProximity || !result.screen || !result.rendered) return false;
-
-    // Aim at the furthest tongue extension. Keep an edge pause anchored to its turn.
-    let targetX = this.x;
-    if (this.tongue && this.x > this.left && this.x < this.right) {
-      const tip = anchorPosition(this.tongue, pose, { x: 0, y: 0 }).rendered;
-      const limit = behaviorConfig.maxAdjustmentPx;
-      const offset = Math.min(limit, Math.max(-limit, result.rendered.x - tip.x));
-      targetX = this.clamp(this.x + offset);
+    if (this.state === "licking") {
+      // Once the cursor leaves, finish this cycle even if it returns before the last frame.
+      if (!this.finishingLick) this.finishingLick = !this.lickRegion(result)?.withinReach;
+      if (!this.finishingLick) return false;
     }
+    if (this.blocked && this.separated(pose, result.sprite)) this.blocked = false;
+    if (this.state !== "idle" && this.state !== "walking") return false;
+    if (!this.eligible || !result.noseProximity || !result.screen) return false;
+    const aim = lickAim(pose, result);
+    if (!aim) return false;
+
+    this.turnAfterLick = this.x === this.destination;
     this.encounter = {
-      cursor: result.screen, startX: this.x, targetX, resume: this.state, resumeElapsed: this.elapsed,
+      cursor: result.screen,
+      startX: this.x,
+      aim,
+      limit: behaviorConfig.maxAdjustmentPx * pose.width / this.referenceSize,
+      resume: this.state,
+      resumeElapsed: this.elapsed,
     };
     this.blocked = true;
     this.transition("investigating");
@@ -179,10 +221,24 @@ class MisoBehavior {
         this.resumePacing();
         break;
       case "investigating":
+        const { targetX, verticalError } = this.encounter!.aim;
+        this.lickOffset = {
+          x: targetX - this.x,
+          y: verticalError,
+        };
         this.encounter = null;
+        this.lickCycles = 0;
+        this.finishingLick = false;
         this.transition("licking");
         break;
       case "licking":
+        this.lickCycles++;
+        if (!this.finishingLick) {
+          this.transition("licking");
+          break;
+        }
+        this.lickOffset = null;
+        this.finishingLick = false;
         this.cooldown = behaviorConfig.cooldownMs;
         this.transition("postLickIdle");
         break;
@@ -200,13 +256,15 @@ class MisoBehavior {
         this.x += this.direction * behaviorConfig.walkSpeedPxPerSecond * step / 1000;
       } else if (this.encounter) {
         // A short stationary look precedes a gentle lean. No movement on a quick pass.
-        const { startX, targetX } = this.encounter;
+        const { startX, aim, limit } = this.encounter;
         const { hoverMs, adjustmentDelayMs } = behaviorConfig;
+        const offset = Math.max(-limit, Math.min(limit, aim.targetX - startX));
+        const target = this.clamp(startX + offset);
         const t = Math.max(0, (this.elapsed - adjustmentDelayMs) / (hoverMs - adjustmentDelayMs));
-        this.x = startX + (targetX - startX) * t * t * (3 - 2 * t);
+        this.x = startX + (target - startX) * t * t * (3 - 2 * t);
       }
       delta -= step;
-      if (step < remaining) break;
+      if (remaining - step > 1e-7) break;
       this.finishState();
     }
   }

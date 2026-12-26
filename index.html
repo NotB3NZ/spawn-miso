@@ -27,7 +27,7 @@
         height: auto;
         image-rendering: pixelated;
       }
-      #hit-mask, #hit-box, #hit-cursor, #hit-info, #nose-proximity, .anchor, #inspection-keys {
+      #hit-mask, #hit-box, #hit-cursor, #hit-info, #nose-proximity, #lick-region, .anchor, #inspection-keys {
         position: absolute;
         pointer-events: none;
       }
@@ -42,6 +42,13 @@
         background: #ffa60085;
         outline: 2px solid #ff9610;
       }
+      #lick-region {
+        background: #22d7e133;
+        outline: 1px dashed #0089a3;
+      }
+      #lick-region[data-reach="true"] {
+        outline: 2px solid #00c0d8;
+      }
       .anchor {
         width: 7px;
         height: 7px;
@@ -55,6 +62,10 @@
       }
       #grab-anchor {
         background: #172130;
+      }
+      #tongue-anchor {
+        border-radius: 50%;
+        background: #00d9ff;
       }
       #inspection-keys {
         bottom: 6px;
@@ -98,8 +109,10 @@
     <canvas id="hit-mask" width="216" height="216" hidden></canvas>
     <div id="hit-box" hidden></div>
     <div id="nose-proximity" hidden></div>
+    <div id="lick-region" hidden></div>
     <div class="anchor" id="nose-anchor" hidden></div>
     <div class="anchor" id="grab-anchor" hidden></div>
+    <div class="anchor" id="tongue-anchor" hidden></div>
     <div id="hit-cursor" hidden></div>
     <output id="hit-info" hidden></output>
     <div id="inspection-keys" hidden>Space play/pause · ←/→ step · 1–6 animation · F flip · +/− zoom · Esc pace</div>

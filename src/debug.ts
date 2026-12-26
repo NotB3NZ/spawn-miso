@@ -12,6 +12,8 @@ function createDebugView(interactions: Interactions | null) {
   const marker = document.querySelector<HTMLElement>("#hit-cursor")!;
   const info = document.querySelector<HTMLElement>("#hit-info")!;
   const proximity = document.querySelector<HTMLElement>("#nose-proximity")!;
+  const reach = document.querySelector<HTMLElement>("#lick-region")!;
+  const tongue = document.querySelector<HTMLElement>("#tongue-anchor")!;
   const nose = document.querySelector<HTMLElement>("#nose-anchor")!;
   const grab = document.querySelector<HTMLElement>("#grab-anchor")!;
   const context = mask.getContext("2d")!;
@@ -77,12 +79,32 @@ function createDebugView(interactions: Interactions | null) {
     const title = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${playback}`;
     const hit = `${result.hit ? "HIT" : "MISS"}  ${mode}`;
     if (debugZones) {
+      const region = behavior.lickRegion(result);
+      const tip = result.lickTip?.rendered;
+      reach.hidden = tongue.hidden = !region;
+      if (region && tip) {
+        position(tongue, tip);
+        reach.style.left = `${region.left}px`;
+        reach.style.top = `${region.top}px`;
+        reach.style.width = `${region.right - region.left}px`;
+        reach.style.height = `${region.bottom - region.top}px`;
+        reach.dataset.reach = String(region.withinReach);
+      }
+      const error = result.rendered && tip ?
+        { x: result.rendered.x - tip.x, y: result.rendered.y - tip.y } : null;
+      const active = behavior.state === "licking";
+      const session = active ? (behavior.finishingLick ? "finishing" : "active") : "inactive";
       const distance = result.distanceToNose === null ? "—" : `${result.distanceToNose.toFixed(1)} px`;
       const zone = interactions ? result.zone ?? "none" : "annotations unavailable";
-      const state = inspection ? "inspection" : behavior.state;
+      const state = inspection ? `inspection (${behavior.state} frozen)` : behavior.state;
       const eligible = !inspection && behavior.eligible ? "yes" : "no";
+      const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;
+      info.style.left = onLeft ? "auto" : "2px";
+      info.style.right = onLeft ? "2px" : "auto";
       info.textContent = `${state}  ${title}  ${zone}  ${hit}\n` +
         `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}\n` +
+        `lick ${session}  cycles ${behavior.lickCycles}  in reach ${region?.withinReach ? "yes" : "no"}\n` +
+        `cursor − tongue (x, y) ${error ? coordinates(error) + " px" : "—"}\n` +
         `hover ${Math.floor(behavior.hoverMs)}/${behaviorConfig.hoverMs} ms  cooldown ${Math.ceil(behavior.cooldown)} ms  eligible ${eligible}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +

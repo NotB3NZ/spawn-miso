@@ -122,6 +122,9 @@ function queryAnatomy(cursor: SpritePoint | null, pose: SpritePose, alpha: Uint8
 
   const nose = frame ? anchorPosition(frame.nose, pose, origin) : null;
   const grab = frame ? anchorPosition(frame.grab, pose, origin) : null;
+  // Project the maximum extension even when the displayed frame has no visible tongue.
+  const tongue = interactions?.animations.lick[3]?.tongue;
+  const lickTip = tongue ? anchorPosition(tongue, pose, origin) : null;
   const settings = interactions?.noseProximity;
   const reach = settings ? settings.forward * pose.width / settings.referenceSize : 0;
   const tolerance = settings ? settings.verticalTolerance * pose.height / settings.referenceSize : 0;
@@ -138,7 +141,7 @@ function queryAnatomy(cursor: SpritePoint | null, pose: SpritePose, alpha: Uint8
     ...pixel,
     rendered: cursor,
     screen: cursor && { x: cursor.x + origin.x, y: cursor.y + origin.y },
-    zone: zones[0] ?? null, zones, nose, grab, noseProximity, distanceToNose, reach, tolerance,
+    zone: zones[0] ?? null, zones, nose, grab, lickTip, noseProximity, distanceToNose, reach, tolerance,
   };
 }
 

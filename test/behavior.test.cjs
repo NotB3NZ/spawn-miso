@@ -23,23 +23,23 @@ function create(x = 100, left = 6, right = 600) {
   return behavior;
 }
 
-function pose(b) {
+function pose(b, size = 108) {
   return {
     animation: b.animation, frameIndex: b.frameIndex, facing: b.facing,
     frame: atlas.animations[b.animation].frames[b.frameIndex],
-    left: b.x, top: 8.5, width: 108, height: 108,
+    left: b.x, top: 8.5, width: size, height: size,
   };
 }
 
-function observe(b, cursor) {
-  const current = pose(b);
+function observe(b, cursor, size) {
+  const current = pose(b, size);
   const result = browser.queryAnatomy(cursor, current, transparent, interactions, origin);
   b.observe(current, result);
   return result;
 }
 
-function inFront(b, distance = 10) {
-  const { nose } = browser.queryAnatomy(null, pose(b), transparent, interactions, origin);
+function inFront(b, distance = 10, size) {
+  const { nose } = browser.queryAnatomy(null, pose(b, size), transparent, interactions, origin);
   return { x: nose.rendered.x + (b.facing === "right" ? distance : -distance), y: nose.rendered.y };
 }
 
@@ -52,16 +52,17 @@ test("idle hover accepts exactly four pixels of drift and starts from lick frame
   b.advance(120);
   assert.equal(b.x, 100);
   b.advance(279);
-  observe(b, { x: cursor.x + 2.4, y: cursor.y + 3.2 });
+  const drifted = { x: cursor.x + 2.4, y: cursor.y + 3.2 };
+  observe(b, drifted);
   assert.equal(b.hoverMs, 399);
   b.advance(1);
   assert.equal(b.state, "licking");
   assert.equal(b.frameIndex, 0);
-  assert.ok(b.x > 100 && b.x <= 108);
+  assert.ok(Math.abs(b.x - 109.4) < 1e-7);
   b.advance(345);
   assert.equal(b.frameIndex, 3);
   const tip = browser.anchorPosition(interactions.animations.lick[3].tongue, pose(b), origin);
-  assert.equal(tip.rendered.x, cursor.x);
+  assert.ok(Math.abs(tip.rendered.x - drifted.x) < 1e-7);
 });
 
 test("a stationary cursor stops a walking Miso in either direction despite the nose rising", () => {
@@ -84,8 +85,14 @@ test("a stationary cursor stops a walking Miso in either direction despite the n
     b.advance(300);
     assert.equal(b.state, "licking");
     assert.equal(b.facing, facing);
-    assert.ok(Math.abs(b.x - stopped) <= 8);
     const aimed = b.x;
+    assert.ok(Math.abs(aimed - stopped) <= 24);
+    const result = observe(b, cursor);
+    assert.ok(Math.abs(result.lickTip.screen.x - result.screen.x) <= 3);
+    assert.equal(b.lickRegion(result).withinReach, true);
+    b.advance(755);
+    assert.equal(b.lickCycles, 1);
+    assert.equal(b.state, "licking");
     observe(b, null);
     b.advance(755);
     assert.equal(b.x, aimed);
@@ -138,7 +145,7 @@ test("drift is measured from the first sample, and boundary jitter cannot reopen
   assert.equal(b.cooldown, 0);
 });
 
-test("all six lick frames play once, even after the pointer leaves, with exact rest and cooldown boundaries", () => {
+test("a departure finishes all six frames with exact rest and cooldown boundaries", () => {
   const b = create();
   observe(b, inFront(b));
   b.advance(400);
@@ -154,6 +161,7 @@ test("all six lick frames play once, even after the pointer leaves, with exact r
   }
   assert.equal(clocks.lick.duration, 755);
   assert.equal(b.state, "postLickIdle");
+  assert.equal(b.lickCycles, 1);
   assert.equal(b.frameIndex, 0);
   assert.equal(b.cooldown, 2500);
   b.advance(1199);
@@ -170,13 +178,20 @@ test("all six lick frames play once, even after the pointer leaves, with exact r
   b.advance(1);
   observe(b, inFront(b));
   assert.equal(b.state, "investigating");
+  b.advance(400);
+  assert.equal(b.state, "licking");
+  assert.equal(b.lickCycles, 0);
 });
 
 test("a stationary encounter stays latched across idle frames and cooldown in a narrow window", () => {
   const b = create(20, 20, 20);
   const cursor = inFront(b, 17);
   observe(b, cursor);
-  b.advance(400 + 755 + 1200);
+  b.advance(400);
+  observe(b, { ...cursor, x: cursor.x + 5 });
+  assert.equal(b.finishingLick, true);
+  observe(b, cursor);
+  b.advance(755 + 1200);
   for (let i = 0; i < 500; i++) {
     b.advance(16);
     observe(b, cursor);
@@ -192,15 +207,34 @@ test("a stationary encounter stays latched across idle frames and cooldown in a 
   assert.equal(b.state, "investigating");
 });
 
-test("a lick at the edge preserves the turn and a resize clamps the adjustment", () => {
-  const edge = create(100, 6, 164);
-  edge.advance(2100);
-  assert.equal(edge.state, "idle");
-  observe(edge, inFront(edge, 1));
-  edge.advance(400 + 755 + 1200);
-  assert.equal(edge.x, 164);
-  assert.equal(edge.facing, "left");
-  assert.equal(edge.state, "walking");
+test("both edges allow an inward adjustment, clamp outward travel and preserve the turn", () => {
+  for (const direction of [1, -1]) {
+    for (const distance of [1, 18]) {
+      const boundary = direction === 1 ? 164 : 6;
+      const edge = create(direction === 1 ? 100 : 164, 6, 164);
+      edge.advance(2100);
+      assert.equal(edge.state, "idle");
+      assert.equal(edge.x, boundary);
+      const cursor = inFront(edge, distance);
+      observe(edge, cursor);
+      edge.advance(400);
+      const result = observe(edge, cursor);
+      const error = (result.screen.x - result.lickTip.screen.x) * direction;
+      assert.equal(error, Math.max(0, distance - 3));
+      assert.equal(edge.x, boundary + direction * Math.min(0, distance - 3));
+      assert.equal(edge.lickRegion(result).withinReach, true);
+      edge.advance(755);
+      assert.equal(edge.state, "licking");
+      assert.equal(edge.lickCycles, 1);
+      observe(edge, null);
+      edge.advance(755 + 1200);
+      assert.equal(edge.facing, direction === 1 ? "left" : "right");
+      assert.equal(edge.state, "walking");
+    }
+  }
+});
+
+test("a resize clamps the adjustment", () => {
   const resized = create();
   observe(resized, inFront(resized, 18));
   resized.advance(200);
@@ -210,27 +244,30 @@ test("a lick at the edge preserves the turn and a resize clamps the adjustment",
   assert.equal(resized.state, "licking");
 });
 
-test("elapsed time and walking distance agree at 30–144 Hz with no extra lick cycles", () => {
+test("repeated cycles, departure, cooldown and walking distance agree at 30–144 Hz", () => {
   for (const hz of [30, 60, 90, 120, 144]) {
     const b = create();
     const cursor = inFront(b);
     observe(b, cursor);
     let last = 0;
-    let cycles = 0;
     const frames = new Set();
-    for (let i = 1; i <= hz * 4; i++) {
+    for (let i = 1; i <= hz * 6; i++) {
       const now = i * 1000 / hz;
-      const before = b.state;
       b.advance(now - last);
-      observe(b, cursor);
-      if (before !== "licking" && b.state === "licking") cycles++;
-      if (b.state === "licking") frames.add(b.frameIndex);
+      observe(b, now < 2000 ? cursor : null);
+      if (now >= 400 && now < 2665) {
+        assert.equal(b.state, "licking");
+        assert.equal(b.lickCycles, Math.floor((now - 400) / 755));
+        assert.ok(Math.abs(b.x - 107) < 1e-7);
+        assert.equal(b.cooldown, 0);
+        frames.add(b.frameIndex);
+      }
       last = now;
     }
-    assert.equal(cycles, 1);
+    assert.equal(b.lickCycles, 3);
     assert.deepEqual([...frames], [0, 1, 2, 3, 4, 5]);
     assert.equal(b.state, "walking");
     assert.equal(b.cooldown, 0);
-    assert.ok(Math.abs(b.x - (107 + (4000 - 2355) * 0.064)) < 1e-6);
+    assert.ok(Math.abs(b.x - (107 + (6000 - 3865) * 0.064)) < 1e-6);
   }
 });
