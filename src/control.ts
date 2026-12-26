@@ -19,7 +19,7 @@ function address(id: string) {
 function session(): string | undefined {
   try {
     const id = readFileSync(record, "utf8");
-    return /^[a-f0-9]{32}$/.test(id) ? id : undefined;
+    return /^[a-zA-Z0-9_-]{22}$/.test(id) ? id : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -67,7 +67,7 @@ export async function serve(quit: () => void) {
     if (!windows && lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   }
 
-  const id = randomBytes(16).toString("hex");
+  const id = randomBytes(16).toString("base64url");
   let state: Status = "starting";
   const server = createServer(socket => {
     let message = "";
@@ -79,13 +79,13 @@ export async function serve(quit: () => void) {
       if (message.length > 64) return socket.destroy();
       if (!message.endsWith("\n")) return;
       message = message.slice(0, -1);
-      if (message === protocol + "stop" && state !== "stopping") {
+      if (message !== protocol + "status" && message !== protocol + "stop") {
+        socket.destroy();
+      } else if (message === protocol + "stop" && state !== "stopping") {
         state = "stopping";
         socket.end(protocol + state, quit);
-      } else if (message === protocol + "status" || message === protocol + "stop") {
-        socket.end(protocol + state);
       } else {
-        socket.destroy();
+        socket.end(protocol + state);
       }
     });
   });

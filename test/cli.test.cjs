@@ -1,0 +1,155 @@
+const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("node:child_process");
+const { once } = require("node:events");
+const { copyFileSync, mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { after, test } = require("node:test");
+const { version } = require("../package.json");
+const { parse } = require("../dist/cli/index.js");
+const { manage } = require("../dist/cli/lifecycle.js");
+
+const bin = join(__dirname, "../bin/spawn-miso.cjs");
+const temp = mkdtempSync(join(tmpdir(), "ms-"));
+const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp };
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+function cli(...args) {
+  return spawnSync(process.execPath, [bin, ...args], { env, encoding: "utf8", timeout: 3000 });
+}
+
+test("only an interactive invocation without arguments opens the menu", () => {
+  assert.equal(parse([], true), "menu");
+  assert.equal(parse([], false), "--help");
+  for (const command of ["start", "stop", "status", "--help", "--version"]) {
+    assert.equal(parse([command], true), command);
+    assert.equal(parse([command], false), command);
+  }
+  const usage = cli();
+  assert.equal(usage.status, 0);
+  assert.equal(usage.stdout, cli("--help").stdout);
+  for (const command of ["start", "stop", "status", "--help", "--version"]) {
+    assert.ok(usage.stdout.includes("spawn-miso " + command));
+  }
+  assert.equal(cli("--version").stdout.trim(), version);
+});
+
+test("unknown commands and extra arguments fail with usage guidance", () => {
+  for (const args of [["restart"], ["--unknown"], ["stop", "now"]]) {
+    const result = cli(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /spawn-miso --help/);
+  }
+});
+
+test("the executable explains how to restore a missing build", () => {
+  const copy = join(temp, "spawn-miso.cjs");
+  copyFileSync(bin, copy);
+  const result = spawnSync(process.execPath, [copy], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /npm run build/);
+});
+
+function fixture() {
+  let time = 0;
+  const events = [];
+  const services = {
+    state: "away",
+    now: () => time,
+    async wait() {
+      time += 100;
+      if (services.state === "starting") services.state = "roaming";
+      if (services.state === "stopping") services.state = "away";
+    },
+    async request(action = "status") {
+      events.push(action);
+      if (action === "stop" && services.state !== "away") services.state = "stopping";
+      return services.state;
+    },
+    launch() {
+      events.push("launch");
+      services.state = "starting";
+      return () => {};
+    },
+  };
+  return { services, events };
+}
+
+test("start and stop wait for confirmation and repeated actions are idempotent", async () => {
+  const { services, events } = fixture();
+  assert.equal(await manage("status", services), "Miso is away.");
+  assert.equal(await manage("start", services), "Miso is roaming.");
+  assert.equal(await manage("start", services), "Miso is already roaming.");
+  assert.equal(await manage("status", services), "Miso is roaming.");
+  assert.equal(await manage("stop", services), "Miso is away.");
+  assert.equal(await manage("stop", services), "Miso is already away.");
+  assert.equal(events.filter(event => event === "launch").length, 1);
+  assert.equal(events.at(-1), "stop");
+});
+
+test("a concurrent start waits for the existing overlay without spawning again", async () => {
+  const { services, events } = fixture();
+  services.state = "starting";
+  assert.equal(await manage("status", services), "Miso is starting.");
+  assert.equal(await manage("start", services), "Miso is roaming.");
+  assert.ok(!events.includes("launch"));
+});
+
+test("a failed executable or an unready renderer never reports startup success", async () => {
+  const { services } = fixture();
+  services.launch = () => { throw new Error("Missing dist/main.js"); };
+  await assert.rejects(manage("start", services), /Missing dist\/main.js/);
+  services.launch = () => () => { throw new Error("Electron exited"); };
+  await assert.rejects(manage("start", services), /Electron exited/);
+  services.launch = () => () => {};
+  await assert.rejects(manage("start", services), /did not become ready/);
+});
+
+test("unreachable controls and incomplete shutdowns surface errors", async () => {
+  const { services, events } = fixture();
+  services.request = async () => { throw new Error("Control request timed out."); };
+  for (const action of ["start", "stop", "status"]) {
+    await assert.rejects(manage(action, services), /Miso could not be reached/);
+  }
+  assert.ok(!events.includes("launch"));
+  const stuck = fixture().services;
+  stuck.state = "roaming";
+  stuck.wait = async () => {};
+  let time = 0;
+  stuck.now = () => time += 1000;
+  await assert.rejects(manage("stop", stuck), /Shutdown was not confirmed/);
+});
+
+test("a fresh process detects a crashed endpoint and controls only the replacement", { timeout: 10000 }, async t => {
+  const controlPath = require.resolve("../dist/control.js");
+  const crashed = spawnSync(process.execPath, ["-e",
+    'require(process.argv[1]).serve(() => {}).then(() => process.exit(0))', controlPath],
+  { env, encoding: "utf8", timeout: 3000 });
+  assert.equal(crashed.status, 0, crashed.stderr);
+  assert.equal(cli("status").stdout.trim(), "Miso is away.");
+  assert.equal(cli("stop").stdout.trim(), "Miso is already away.");
+
+  const server = spawn(process.execPath, ["-e", `
+    const { serve } = require(process.argv[1]);
+    let control;
+    serve(() => control.close()).then(value => {
+      control = value;
+      process.send("listening");
+      process.once("message", () => {
+        control.ready();
+        process.send("ready");
+        process.disconnect();
+      });
+    });
+  `, controlPath], { env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  t.after(() => { if (server.exitCode === null) server.kill(); });
+  const exited = once(server, "exit");
+  assert.equal((await once(server, "message"))[0], "listening");
+  assert.equal(cli("status").stdout.trim(), "Miso is starting.");
+  server.send("ready");
+  assert.equal((await once(server, "message"))[0], "ready");
+  assert.equal(cli("start").stdout.trim(), "Miso is already roaming.");
+  assert.equal(cli("stop").stdout.trim(), "Miso is away.");
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal(cli("stop").stdout.trim(), "Miso is already away.");
+});

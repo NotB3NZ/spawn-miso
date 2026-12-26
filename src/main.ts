@@ -163,13 +163,21 @@ function configureOverlay(overlay: BrowserWindow, page: URL) {
   });
 }
 
+let control: Awaited<ReturnType<typeof serve>> | undefined;
+
+function startupFailed(error: unknown) {
+  console.error("Could not start Miso:", error);
+  control?.close();
+  app.exit(1);
+}
+
 app.whenReady().then(async () => {
   // Preview windows are independent. Foreground and CLI overlays share one owner.
   if (!preview && !app.requestSingleInstanceLock()) {
     app.quit();
     return;
   }
-  const control = preview ? undefined : await serve(() => app.quit());
+  if (!preview) control = await serve(() => app.quit());
   if (control) app.once("will-quit", control.close);
   const page = pathToFileURL(join(app.getAppPath(), "index.html"));
   page.searchParams.set("mode", preview ? "preview" : "overlay");
@@ -217,12 +225,12 @@ app.whenReady().then(async () => {
     configureOverlay(window, page);
     let painted = false;
     const checkReady = () => {
-      if (painted && window.isVisible()) control.ready();
+      if (painted && window.isVisible()) control?.ready();
     };
     const onPaint = (event: IpcMainEvent, success: unknown) => {
       if (!isMisoFrame(event, window, page)) return;
       if (success === false) {
-        app.quit();
+        startupFailed("The renderer could not load the sprite assets.");
       } else if (success === true) {
         painted = true;
         checkReady();
@@ -231,7 +239,7 @@ app.whenReady().then(async () => {
     ipcMain.on("miso-painted", onPaint);
     window.once("show", checkReady);
     window.once("closed", () => ipcMain.off("miso-painted", onPaint));
-    window.webContents.once("render-process-gone", () => app.quit());
+    window.webContents.once("render-process-gone", () => startupFailed("The renderer exited unexpectedly."));
   }
   if (debugHit) {
     window.webContents.on("console-message", ({ message }) => {
@@ -239,9 +247,6 @@ app.whenReady().then(async () => {
     });
   }
   await window.loadURL(page.href);
-}).catch(error => {
-  console.error("Could not start Miso:", error);
-  app.quit();
-});
+}).catch(startupFailed);
 
 app.on("window-all-closed", () => app.quit());
