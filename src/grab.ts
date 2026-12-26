@@ -13,6 +13,7 @@ interface Grab {
   start: SpritePoint;
   pressMs: number;
   runDirection: number | null;
+  dragAllowed: boolean;
   contact: SpritePoint;
   cursor: SpritePoint;
   distance: number;

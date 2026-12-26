@@ -64,7 +64,7 @@ test("config opens the TUI only on a terminal and persists edits across separate
     ["interactions.licking", "false"], ["interactions.dragging", "false"]]) {
     const result = cli("set", key, value);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /next time Miso is summoned/);
+    assert.match(result.stdout, /next launch/);
   }
   assert.deepEqual(show(), {
     size: 144, walkingSpeed: 80, runningSpeed: 240,

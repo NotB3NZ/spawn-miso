@@ -1,10 +1,7 @@
 import type { Key } from "node:readline";
-import { resetPreferences, setPreference } from "../config";
+import { saveSettings } from "./settings";
 import { numericSettings, type NumericKey, type InteractionKey, type Preferences } from "../preferences";
 
-export function savedMessage(reset: boolean) {
-  return (reset ? "Defaults restored." : "Saved.") + " Changes take effect the next time Miso is summoned.";
-}
 const presets: Record<NumericKey, [string, number][]> = {
   size: [["Small", 72], ["Medium", 108], ["Large", 144], ["Extra large", 216]],
   walkingSpeed: [["Slow", 32], ["Normal", 64], ["Brisk", 96], ["Fast", 160]],
@@ -85,11 +82,11 @@ export class Customize {
 
   private async save(key?: string, value?: string) {
     try {
-      const result = key && value !== undefined ? await setPreference(key, value) : await resetPreferences();
+      const result = await saveSettings(key && value !== undefined ? { key, value } : undefined);
       this.preferences = result.preferences;
       this.warnings = result.warnings;
       this.screen = "list";
-      this.message = savedMessage(key === undefined);
+      this.message = result.message;
     } catch (error) {
       this.message = (error as Error).message;
     }

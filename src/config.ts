@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { withLock } from "./lock";
 import { defaults, parseChange, validatePreferences, type Change } from "./preferences";
 
 export function configPath() {
@@ -53,22 +53,8 @@ async function write(path: string, data: object) {
 
 // Hold the lock across the entire read-modify-write, including first-run initialization.
 async function update(path: string, change?: Change | "reset") {
-  const lock = path + ".lock";
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const deadline = performance.now() + 5000;
-  for (;;) {
-    try {
-      await mkdir(lock, { mode: 0o700 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (performance.now() >= deadline) {
-        throw new Error(`Preferences are locked. Retry after other edits finish. If an editor crashed, remove ${lock}.`);
-      }
-      await delay(20);
-    }
-  }
-  try {
+  return withLock(path + ".lock", async () => {
     const current = await read(path);
     if (!change && current) return current;
     const preferences = change === "reset" ? defaults() : current?.preferences ?? defaults();
@@ -89,9 +75,7 @@ async function update(path: string, change?: Change | "reset") {
     };
     await write(path, data);
     return { preferences, warnings };
-  } finally {
-    await rmdir(lock);
-  }
+  });
 }
 
 export async function readPreferences() {

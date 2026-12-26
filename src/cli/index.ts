@@ -1,7 +1,7 @@
 import { manage } from "./lifecycle";
 import { menu } from "./menu";
-import { readPreferences, resetPreferences, setPreference } from "../config";
-import { savedMessage } from "./customize";
+import { readPreferences } from "../config";
+import { saveSettings } from "./settings";
 import { interactionKeys, numericSettings } from "../preferences";
 
 export const version: string = require("../../package.json").version;
@@ -45,9 +45,9 @@ export async function main(args = process.argv.slice(2)) {
     for (const key of interactionKeys) console.log(`  ${("interactions." + key).padEnd(25)}true or false`);
   } else if (command === "config show" || command === "config set" || command === "config reset") {
     const result = command === "config show" ? await readPreferences()
-      : command === "config set" ? await setPreference(args[2], args[3]) : await resetPreferences();
+      : await saveSettings(command === "config set" ? { key: args[2], value: args[3] } : undefined);
     for (const warning of result.warnings) console.error(warning);
-    console.log(command === "config show" ? JSON.stringify(result.preferences, null, 2) : savedMessage(command === "config reset"));
+    console.log("message" in result ? result.message : JSON.stringify(result.preferences, null, 2));
   } else if (command === "--version") {
     console.log(version);
   } else {

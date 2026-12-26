@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { configPath } from "./config";
+import { withLock } from "./lock";
 
 export type Status = "away" | "starting" | "roaming" | "stopping";
+export type ApplyResult = "applied" | "deferred" | "unconfirmed";
+type Reload = () => Promise<ApplyResult>;
 const windows = process.platform === "win32";
-const directory = join(tmpdir(), windows ? "miso-spawn" : `miso-spawn-${process.getuid!()}`);
+const directory = join(dirname(configPath()), "run");
 const record = join(directory, "instance");
 const protocol = "spawn-miso/1 ";
 const timeoutMs = 1000;
@@ -25,13 +28,15 @@ function session(): string | undefined {
   }
 }
 
-export async function request(action: "status" | "stop" = "status"): Promise<Status> {
+export function request(action: "reload"): Promise<ApplyResult | "away">;
+export function request(action?: "status" | "stop"): Promise<Status>;
+export async function request(action: "status" | "stop" | "reload" = "status"): Promise<Status | ApplyResult> {
   const id = session();
   if (!id) return "away";
   return new Promise((resolve, reject) => {
     const socket = createConnection(address(id));
     let reply = "";
-    socket.setTimeout(timeoutMs, () => socket.destroy(new Error("Control request timed out.")));
+    socket.setTimeout(action === "reload" ? 4000 : timeoutMs, () => socket.destroy(new Error("Control request timed out.")));
     socket.once("connect", () => socket.write(protocol + action + "\n"));
     socket.setEncoding("utf8");
     socket.on("data", data => {
@@ -44,28 +49,17 @@ export async function request(action: "status" | "stop" = "status"): Promise<Sta
     });
     socket.once("end", () => {
       const state = reply.slice(protocol.length);
-      if (reply.startsWith(protocol) && (state === "starting" || state === "roaming" || state === "stopping")) {
-        resolve(state);
-      } else {
-        reject(new Error("Invalid control response."));
+      if (reply.startsWith(protocol)) {
+        if (action === "reload" && (state === "applied" || state === "deferred" || state === "unconfirmed")) {
+          return resolve(state);
+        }
+        if (action !== "reload" && (state === "starting" || state === "roaming" || state === "stopping")) {
+          return resolve(state);
+        }
       }
+      reject(new Error("Invalid control response."));
     });
   });
-}
-
-// Publish the complete record without replacing a concurrent launch's endpoint.
-function publish(id: string) {
-  const pending = join(directory, id + ".tmp");
-  writeFileSync(pending, id, { mode: 0o600, flag: "wx" });
-  try {
-    linkSync(pending, record);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  } finally {
-    unlinkSync(pending);
-  }
 }
 
 export async function serve(quit: () => void) {
@@ -74,19 +68,33 @@ export async function serve(quit: () => void) {
   if (!info.isDirectory() || (!windows && (info.uid !== process.getuid!() || (info.mode & 0o077)))) {
     throw new Error("Miso's runtime directory must be private to the current user.");
   }
+  return withLock(join(directory, "startup.lock"), () => listen(quit));
+}
+
+async function listen(quit: () => void) {
   const previous = session();
   if (previous && await request() !== "away") return;
-  if (lstatSync(record, { throwIfNoEntry: false })) {
-    if (session() !== previous) return;
-    unlinkSync(record);
-    if (previous && !windows) {
-      const path = address(previous);
-      if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
-    }
+  if (previous && !windows) {
+    const path = address(previous);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   }
 
   const id = randomBytes(16).toString("base64url");
   let state: Status = "starting";
+  let markReady!: (reload?: Reload) => void;
+  const ready = new Promise<Reload | undefined>(resolve => { markReady = resolve; });
+  let queue = Promise.resolve();
+  // A reload carries no settings. Read the latest atomic snapshot only when
+  // the preceding renderer acknowledgement has arrived.
+  function reload() {
+    const task = queue.then(async () => {
+      const apply = await ready;
+      if (!apply || state !== "roaming") return "unconfirmed";
+      return apply();
+    }).catch(() => "unconfirmed");
+    queue = task.then(() => {});
+    return task;
+  }
   const server = createServer(socket => {
     let message = "";
     socket.setTimeout(timeoutMs, () => socket.destroy());
@@ -97,13 +105,16 @@ export async function serve(quit: () => void) {
       if (message.length > 64) return socket.destroy();
       if (!message.endsWith("\n")) return;
       message = message.slice(0, -1);
-      if (message !== protocol + "status" && message !== protocol + "stop") {
-        socket.destroy();
+      if (message === protocol + "reload") {
+        socket.setTimeout(4000);
+        void reload().then(result => socket.end(protocol + result));
       } else if (message === protocol + "stop" && state !== "stopping") {
         state = "stopping";
         socket.end(protocol + state, quit);
-      } else {
+      } else if (message === protocol + "status" || message === protocol + "stop") {
         socket.end(protocol + state);
+      } else {
+        socket.destroy();
       }
     });
   });
@@ -111,20 +122,24 @@ export async function serve(quit: () => void) {
     server.once("error", reject);
     server.listen(address(id), resolve);
   });
+  const pending = join(directory, id + ".tmp");
   try {
-    if (!publish(id)) {
-      server.close();
-      return;
-    }
+    writeFileSync(pending, id, { mode: 0o600, flag: "wx" });
+    renameSync(pending, record);
   } catch (error) {
     server.close();
+    if (lstatSync(pending, { throwIfNoEntry: false })) unlinkSync(pending);
     throw error;
   }
   return {
-    ready() {
-      if (state === "starting") state = "roaming";
+    ready(apply?: Reload) {
+      if (state !== "starting") return;
+      state = "roaming";
+      markReady(apply);
     },
     close() {
+      state = "stopping";
+      markReady();
       server.close();
       if (session() === id) unlinkSync(record);
     },

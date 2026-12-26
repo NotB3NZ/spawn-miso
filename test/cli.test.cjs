@@ -11,11 +11,13 @@ const { manage } = require("../dist/cli/lifecycle.js");
 
 const bin = join(__dirname, "../bin/spawn-miso.cjs");
 const temp = mkdtempSync(join(tmpdir(), "ms-"));
-const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp };
+const env = { ...process.env, MISO_CONFIG_DIR: temp };
 after(() => rmSync(temp, { recursive: true, force: true }));
 
 function cli(...args) {
-  return spawnSync(process.execPath, [bin, ...args], { env, encoding: "utf8", timeout: 3000 });
+  return spawnSync(process.execPath, [bin, ...args], {
+    env: { ...env, TMPDIR: temp, TEMP: temp, TMP: temp }, cwd: temp, encoding: "utf8", timeout: 3000,
+  });
 }
 
 test("only an interactive invocation without arguments opens the menu", () => {

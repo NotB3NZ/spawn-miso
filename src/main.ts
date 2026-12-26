@@ -3,9 +3,9 @@ import type { IpcMainEvent, IpcMainInvokeEvent, Point } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { serve } from "./control";
+import { serve, type ApplyResult } from "./control";
 import { readPreferences } from "./config";
-import { defaults } from "./preferences";
+import { defaults, numericSettings } from "./preferences";
 
 const preview = process.argv.includes("--preview");
 const debugHit = !app.isPackaged && process.argv.includes("--debug-hit");
@@ -53,7 +53,7 @@ function configureOverlay(overlay: BrowserWindow, page: URL, size: number) {
     else overlay.setIgnoreMouseEvents(true, { forward: true });
   }
 
-  function onInteraction(event: IpcMainEvent, hit: unknown, capture: unknown, airborne: unknown) {
+  function onInteraction(event: IpcMainEvent, hit: unknown, capture: unknown, airborne: unknown, nextSize: unknown) {
     if (!timer || !isMisoFrame(event, overlay, page) ||
         typeof hit !== "boolean" || typeof capture !== "boolean" || typeof airborne !== "boolean") return;
     if (capturing !== capture) {
@@ -62,9 +62,13 @@ function configureOverlay(overlay: BrowserWindow, page: URL, size: number) {
       lastCapturedSample = 0;
     }
     setInteractive(hit || capturing);
-    if (expanded !== airborne) {
+    const resized = !capture && !airborne && typeof nextSize === "number" &&
+      nextSize >= numericSettings.size.min && nextSize <= numericSettings.size.max && nextSize !== size;
+    if (resized) size = nextSize;
+    if (expanded !== airborne || resized) {
       expanded = airborne;
-      updateBounds();
+      // A debug strip can already be tall enough for the new sprite.
+      if (!updateBounds() && resized) refreshBounds(true);
     }
   }
 
@@ -99,7 +103,7 @@ function configureOverlay(overlay: BrowserWindow, page: URL, size: number) {
         bounds.width === next.width && bounds.height === next.height) return;
     bounds = next;
     if (timer) {
-      contents.send("overlay-bounds", bounds);
+      contents.send("overlay-bounds", bounds, size);
       sampleCursor();
     }
   }
@@ -163,6 +167,30 @@ function configureOverlay(overlay: BrowserWindow, page: URL, size: number) {
     screen.off("display-added", updateBounds);
     screen.off("display-removed", updateBounds);
   });
+
+  let sequence = 0;
+  return async () => {
+    const { preferences } = await readPreferences();
+    if (!timer || overlay.isDestroyed()) return "unconfirmed" as const;
+    const id = ++sequence;
+    return new Promise<ApplyResult>(resolve => {
+      const finish = (result: ApplyResult) => {
+        clearTimeout(timeout);
+        ipcMain.off("miso-preferences-result", acknowledge);
+        overlay.off("closed", closed);
+        resolve(result);
+      };
+      const closed = () => finish("unconfirmed");
+      const acknowledge = (event: IpcMainEvent, response: unknown, result: unknown) => {
+        if (response !== id || !isMisoFrame(event, overlay, page)) return;
+        if (result === "applied" || result === "deferred") finish(result);
+      };
+      const timeout = setTimeout(closed, 2000);
+      overlay.once("closed", closed);
+      ipcMain.on("miso-preferences-result", acknowledge);
+      contents.send("miso-preferences", id, preferences);
+    });
+  };
 }
 
 let control: Awaited<ReturnType<typeof serve>> | undefined;
@@ -174,17 +202,16 @@ function startupFailed(error: unknown) {
 }
 
 async function openWindow() {
-  // Use the same startup snapshot for every resize, including the return from a drag.
-  const { preferences, warnings } = await readPreferences().catch(error => ({
-    preferences: defaults(),
-    warnings: [`Could not read Miso's preferences. Using defaults. ${error.message}`],
-  }));
-  for (const warning of warnings) console.warn(warning);
   if (!preview) {
     control = await serve(() => app.quit());
     if (!control) return app.quit();
     app.once("will-quit", control.close);
   }
+  const { preferences, warnings } = await readPreferences().catch(error => ({
+    preferences: defaults(),
+    warnings: [`Could not read Miso's preferences. Using defaults. ${error.message}`],
+  }));
+  for (const warning of warnings) console.warn(warning);
   const page = pathToFileURL(join(app.getAppPath(), "index.html"));
   page.searchParams.set("mode", preview ? "preview" : "overlay");
   if (debugHit) page.searchParams.set("debug-hit", "1");
@@ -228,10 +255,10 @@ async function openWindow() {
   });
   window.once("closed", () => ipcMain.removeHandler("load-sprite-metadata"));
   if (control) {
-    configureOverlay(window, page, preferences.size);
+    const reload = configureOverlay(window, page, preferences.size);
     let painted = false;
     const checkReady = () => {
-      if (painted && window.isVisible()) control?.ready();
+      if (painted && window.isVisible()) control?.ready(reload);
     };
     const onPaint = (event: IpcMainEvent, success: unknown) => {
       if (!isMisoFrame(event, window, page)) return;

@@ -91,7 +91,7 @@ class MisoBehavior {
 
   constructor(private clocks: Record<AnimationName, FrameClock>, private interactions: Interactions | null,
               public x: number, private masks: ReadonlyMap<SpriteFrame, Uint8Array> | undefined,
-              private readonly preferences: import("./preferences").Preferences) {
+              private preferences: import("./preferences").Preferences) {
     this.size = preferences.size;
     this.bounds = interactions?.animations.lick[3]?.tongue ? encounterBounds(interactions) : null;
     this.referenceSize = interactions?.noseProximity.referenceSize ?? 108;
@@ -159,6 +159,32 @@ class MisoBehavior {
     return this.state === "held" || this.state === "falling";
   }
 
+  get canResize() {
+    return !this.grab && !this.airborne;
+  }
+
+  applyPreferences(next: import("./preferences").Preferences) {
+    const previous = this.preferences.interactions;
+    this.preferences = next;
+    const { licking, petting, dragging, zoomies } = next.interactions;
+    if (!licking && this.encounter) {
+      const { resume, resumeElapsed } = this.encounter;
+      this.encounter = null;
+      this.transition(resume, resumeElapsed);
+    }
+    if (!licking && this.state === "licking") this.finishingLick = true;
+    if (!petting) {
+      this.stroke.reset();
+      if (this.state === "petting") this.finishingPet = true;
+    }
+    if (this.grab) {
+      if (!zoomies) this.grab.runDirection = null;
+      if ((previous.dragging && !dragging) || !this.acceptsClicks) this.releaseGrab(false);
+    }
+    return (!licking && this.state === "licking") || (!petting && this.state === "petting") ||
+      (!dragging && this.state === "falling") || (!zoomies && this.state === "running");
+  }
+
   private clamp(x: number) {
     return Math.max(this.left, Math.min(this.right, x));
   }
@@ -181,6 +207,15 @@ class MisoBehavior {
     // Preserve the screen position during a fall, even if the work area moves.
     const screenY = this.origin.y + this.y;
     if (this.state === "falling") this.x += this.origin.x - origin.x;
+    if (this.canResize && size !== this.size) {
+      // Keep the sprite's center steady as its left edge and hit coordinates change.
+      const shift = (this.size - size) / 2;
+      this.x += shift;
+      if (this.encounter) {
+        this.encounter.startX += shift;
+        this.encounter.limit = behaviorConfig.maxAdjustmentPx * size / this.referenceSize;
+      }
+    }
     this.setBounds(left, right);
     this.origin = origin;
     this.size = size;
@@ -208,6 +243,7 @@ class MisoBehavior {
     this.grab = {
       start: result.screen, cursor: result.screen, contact: result.sprite, distance: 0, pose,
       pressMs: 0, runDirection: this.canQuickClick ? away : null,
+      dragAllowed: this.preferences.interactions.dragging,
     };
     return true;
   }
@@ -227,7 +263,7 @@ class MisoBehavior {
     if (this.state !== "held") {
       if (grab.distance < grabConfig.thresholdPx) return;
       // A drag-sized excursion disqualifies the click even if the cursor returns to the press point.
-      if (!this.preferences.interactions.dragging) {
+      if (!grab.dragAllowed || !this.preferences.interactions.dragging) {
         grab.runDirection = null;
         return;
       }
