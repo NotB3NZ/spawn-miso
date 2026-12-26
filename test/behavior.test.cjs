@@ -104,6 +104,119 @@ test("a stationary cursor stops a walking Miso in either direction despite the n
   }
 });
 
+test("all pacing frames align to the fourth lick frame in both directions and at different scales", () => {
+  for (const size of [54, 108, 216]) {
+    for (const facing of ["right", "left"]) {
+      for (const animation of ["idle", "walk"]) {
+        for (const index of atlas.animations[animation].frames.keys()) {
+          for (const distance of [0, 13, 17, 18]) {
+            const b = create(facing === "right" ? 300 : 600);
+            if (facing === "left" || animation === "walk") b.advance(1100);
+            if (facing === "left") b.advance(300 / 0.064);
+            if (animation === "idle") b.state = "idle";
+            b.elapsed = clocks[animation].start(index);
+            assert.equal(b.facing, facing);
+            const cursor = inFront(b, distance * size / 108, size);
+            const before = observe(b, cursor, size);
+            assert.equal(before.noseProximity, true);
+            const dx = before.screen.x - before.lickTip.screen.x;
+            const dy = before.screen.y - before.lickTip.screen.y;
+            if (size === 108 && index === 0 && distance === (animation === "idle" ? 13 : 17)) {
+              assert.equal(Math.abs(dx) - 8, animation === "idle" ? 2 : 10);
+              assert.equal(dy, animation === "idle" ? -5.5 : 10);
+            }
+            const start = b.x;
+            b.advance(260);
+            assert.ok(Math.abs(b.x - (start + dx / 2)) < 1e-7);
+            b.advance(140 + 345);
+            assert.equal(b.frameIndex, 3);
+            const after = observe(b, cursor, size);
+            assert.ok(Math.abs(after.screen.x - after.lickTip.screen.x) < 1e-7);
+            assert.equal(after.screen.y - after.lickTip.screen.y, dy);
+            assert.equal(b.lickRegion(after).withinReach, true);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a stationary hold repeats the original six frames without pauses or a time limit", () => {
+  const b = create();
+  const cursor = inFront(b);
+  observe(b, cursor);
+  b.advance(400);
+  const x = b.x;
+  assert.equal(clocks.lick.loop, false);
+  for (let cycle = 0; cycle < 5; cycle++) {
+    for (const [index, frame] of atlas.animations.lick.frames.entries()) {
+      assert.equal(b.lickCycles, cycle);
+      assert.equal(b.state, "licking");
+      assert.equal(b.frameIndex, index);
+      assert.equal(b.x, x);
+      assert.equal(b.cooldown, 0);
+      observe(b, cursor);
+      b.advance(frame.durationMs);
+    }
+  }
+  b.advance(100000 * 755 + 345);
+  assert.equal(b.lickCycles, 100005);
+  assert.equal(b.state, "licking");
+  assert.equal(b.frameIndex, 3);
+  assert.equal(b.cooldown, 0);
+  assert.equal(b.x, x);
+});
+
+test("reach stays fixed across frames and tolerates small moves even when the nose moves past the cursor", () => {
+  const b = create();
+  const cursor = inFront(b);
+  observe(b, cursor);
+  b.advance(400);
+  const region = b.lickRegion(observe(b, cursor));
+  const x = b.x;
+  let outsideNose = false;
+  for (const [index, frame] of atlas.animations.lick.frames.entries()) {
+    const moved = { ...cursor, x: cursor.x + (index % 2 ? 4 : -4) };
+    const result = observe(b, moved);
+    if (!result.noseProximity) outsideNose = true;
+    assert.deepEqual(b.lickRegion(result), region);
+    assert.equal(b.finishingLick, false);
+    assert.equal(b.x, x);
+    b.advance(frame.durationMs);
+  }
+  assert.equal(outsideNose, true);
+  assert.equal(b.lickCycles, 1);
+  b.advance(350);
+  const outside = observe(b, { x: cursor.x, y: region.bottom + 0.1 });
+  assert.equal(b.lickRegion(outside).withinReach, false);
+  assert.equal(b.finishingLick, true);
+  observe(b, cursor);
+  b.advance(404);
+  assert.equal(b.state, "licking");
+  assert.equal(b.frameIndex, 5);
+  assert.equal(b.cooldown, 0);
+  b.advance(1);
+  assert.equal(b.state, "postLickIdle");
+  assert.equal(b.lickCycles, 2);
+  assert.equal(b.cooldown, 2500);
+});
+
+test("a walking encounter at the bottom of the nose window survives the full seated height change", () => {
+  const b = create();
+  b.advance(1100 + 3 * 115);
+  const cursor = inFront(b, 18);
+  cursor.y += 12;
+  observe(b, cursor);
+  b.advance(400);
+  const result = observe(b, cursor);
+  assert.equal(result.screen.y - result.lickTip.screen.y, 24);
+  assert.equal(b.lickRegion(result).withinReach, true);
+  observe(b, { ...cursor, y: cursor.y + 4 });
+  b.advance(2 * 755);
+  assert.equal(b.state, "licking");
+  assert.equal(b.lickCycles, 2);
+});
+
 test("a rapid pass cancels immediately, resumes the walk phase, and cannot trigger a lick", () => {
   const b = create();
   b.advance(1230);
@@ -212,14 +325,14 @@ test("both edges allow an inward adjustment, clamp outward travel and preserve t
     for (const distance of [1, 18]) {
       const boundary = direction === 1 ? 164 : 6;
       const edge = create(direction === 1 ? 100 : 164, 6, 164);
-      edge.advance(2100);
+      edge.advance(1100 + (direction === 1 ? 64 : 158) / 0.064);
       assert.equal(edge.state, "idle");
       assert.equal(edge.x, boundary);
       const cursor = inFront(edge, distance);
       observe(edge, cursor);
       edge.advance(400);
       const result = observe(edge, cursor);
-      const error = (result.screen.x - result.lickTip.screen.x) * direction;
+      const error = Math.abs(result.screen.x - result.lickTip.screen.x);
       assert.equal(error, Math.max(0, distance - 3));
       assert.equal(edge.x, boundary + direction * Math.min(0, distance - 3));
       assert.equal(edge.lickRegion(result).withinReach, true);
