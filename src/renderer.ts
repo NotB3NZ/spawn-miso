@@ -1,6 +1,7 @@
 declare function loadSpriteMetadata(): Promise<SpriteMetadata & { interactions: unknown }>;
-declare function onOverlayCursor(callback: (point: SpritePoint | null) => void): void;
-declare function setMisoInteractive(interactive: boolean): void;
+declare function onOverlayCursor(callback: (point: SpritePoint | null) => void, interrupted: () => void,
+                                 boundsChanged: () => void): void;
+declare function setMisoInteractive(hit: boolean, capture: boolean, airborne: boolean): void;
 
 const canvas = document.querySelector("canvas")!;
 const options = new URLSearchParams(window.location.search);
@@ -59,33 +60,94 @@ async function loadSheet() {
 }
 
 async function animateMiso() {
+  // Screen coordinates survive changes to the overlay's size and origin.
   let cursor: SpritePoint | null = null;
   let buttons = 0;
   let pose: SpritePose | undefined;
   let interactive = false;
+  let capturing = false;
+  let expanded = false;
+  let pointerId: number | null = null;
+  let lastPointerTime = 0;
+  let dragged = false;
   let previousTime: number | undefined;
+
   function updateCursor(point: SpritePoint | null) {
     cursor = point;
     if (!pose) return;
-    // Account for elapsed time before applying a stroke or departure between paints.
     if (!inspection) advanceTo(performance.now());
     updateHit();
   }
 
-  function pointerInput(event: PointerEvent) {
-    buttons = event.buttons;
-    updateCursor({ x: event.clientX, y: event.clientY });
+  function endGrab() {
+    if (pointerId === null) return;
+    const id = pointerId;
+    pointerId = null;
+    buttons = 0;
+    behavior.releaseGrab();
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    paint();
+    updateHit();
   }
 
-  if (isOverlay) onOverlayCursor(updateCursor);
+  function interrupt() {
+    cursor = null;
+    buttons = 0;
+    if (pointerId !== null) endGrab();
+    else updateCursor(null);
+  }
+
+  function pointerInput(event: PointerEvent) {
+    if (pointerId !== null && event.pointerId !== pointerId) return;
+    buttons = event.buttons;
+    const point = { x: event.clientX + window.screenX, y: event.clientY + window.screenY };
+    if (!pose || inspection) return updateCursor(point);
+    const now = performance.now();
+    advanceTo(now);
+    cursor = point;
+    if (event.type === "pointerdown") {
+      dragged = false;
+      if (event.button === 0 && event.pointerType === "mouse" && behavior.beginGrab(pose, query(point, pose))) {
+        pointerId = event.pointerId;
+        lastPointerTime = now;
+        try {
+          canvas.setPointerCapture(pointerId);
+        } catch {
+          // The pointer may already have been released before the press reached the renderer.
+          endGrab();
+          return;
+        }
+      }
+    } else if (pointerId !== null) {
+      lastPointerTime = now;
+      if (event.type === "pointerup" || (buttons & 1)) behavior.moveGrab(point);
+      dragged ||= behavior.state === "held";
+      if (!(buttons & 1)) return endGrab();
+    }
+    paint();
+    updateHit();
+  }
+
+  // Captured pointer events carry button state and take precedence over sampled cursor positions.
+  if (isOverlay) onOverlayCursor(point => {
+    if (pointerId === null) updateCursor(point);
+  }, interrupt, () => {
+    if (pose) resize();
+  });
   window.addEventListener("pointermove", pointerInput);
   window.addEventListener("pointerdown", pointerInput);
   window.addEventListener("pointerup", pointerInput);
-  window.addEventListener("pointercancel", () => {
-    buttons = 0;
-    updateCursor(null);
+  window.addEventListener("pointercancel", interrupt);
+  canvas.addEventListener("lostpointercapture", event => {
+    if (event.pointerId === pointerId) endGrab();
   });
-  if (!isOverlay) document.documentElement.addEventListener("pointerleave", () => updateCursor(null));
+  window.addEventListener("blur", interrupt);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) interrupt();
+  });
+  if (!isOverlay) document.documentElement.addEventListener("pointerleave", () => {
+    if (pointerId === null) updateCursor(null);
+  });
 
   const atlas = await loadAtlas();
   const interactions = validateInteractions(atlas.interactions, atlas);
@@ -94,9 +156,19 @@ async function animateMiso() {
   const source = new OffscreenCanvas(sheet.naturalWidth, sheet.naturalHeight).getContext("2d")!;
   source.drawImage(sheet, 0, 0);
   const masks = cacheAlphaMasks(atlas, source.getImageData(0, 0, sheet.naturalWidth, sheet.naturalHeight));
+  // The dangling tail can extend past the idle floor. Read its lowest opaque row once.
+  let heldBottom = 0;
+  for (const frame of atlas.animations.held.frames) {
+    const alpha = masks.get(frame)!;
+    for (let i = alpha.length - 1; i >= 0; i--) {
+      if (alpha[i] < alphaThreshold) continue;
+      heldBottom = Math.max(heldBottom, Math.floor(i / canvas.width) + 1);
+      break;
+    }
+  }
   const context = canvas.getContext("2d")!;
   context.imageSmoothingEnabled = false;
-  const debug = debugHit || debugZones ? createDebugView(interactions) : undefined;
+  const debug = debugHit || debugZones ? createDebugView(interactions, atlas.floorY) : undefined;
   const clocks = Object.fromEntries(animationNames.map(name =>
     [name, createFrameClock(atlas.animations[name])]
   )) as Record<AnimationName, FrameClock>;
@@ -104,8 +176,9 @@ async function animateMiso() {
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
-    return queryAnatomy(point, pose, masks.get(pose.frame)!, interactions,
-      { x: window.screenX, y: window.screenY });
+    const origin = { x: window.screenX, y: window.screenY };
+    const local = point && { x: point.x - origin.x, y: point.y - origin.y };
+    return queryAnatomy(local, pose, masks.get(pose.frame)!, interactions, origin);
   }
 
   function updateHit() {
@@ -118,22 +191,25 @@ async function animateMiso() {
       result = query(cursor, pose);
     }
     // Nose proximity is informational. Only opaque pixels change mouse routing.
-    if (isOverlay && result.hit !== interactive) {
-      interactive = result.hit;
-      setMisoInteractive(interactive);
+    const capture = pointerId !== null;
+    if (isOverlay && ((!capture && result.hit !== interactive) || capture !== capturing || behavior.airborne !== expanded)) {
+      interactive = result.hit || capture;
+      capturing = capture;
+      expanded = behavior.airborne;
+      setMisoInteractive(interactive, capturing, expanded);
     }
-    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, inspection);
+    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, capture, inspection);
   }
 
   if (debugHit || debugZones) {
     window.addEventListener("click", event => {
-      if (!pose) return;
-      const result = query({ x: event.clientX, y: event.clientY }, pose);
+      if (!pose || dragged) return;
+      const result = query({ x: event.clientX + window.screenX, y: event.clientY + window.screenY }, pose);
       if (result.hit) console.info("[Miso click] " + JSON.stringify(result));
     });
   }
 
-  let top = 0;
+  let inspectionTop = 0;
   let size = 0;
 
   function paint() {
@@ -142,6 +218,7 @@ async function animateMiso() {
     const frame = atlas.animations[animation].frames[frameIndex];
     const facing = inspection?.facing ?? behavior.facing;
     const offset = inspection ? (window.innerWidth - size) / 2 : behavior.x;
+    const top = inspection ? inspectionTop : behavior.y;
     if (pose && pose.frame === frame && pose.facing === facing && pose.left === offset &&
         pose.top === top && pose.width === size) return false;
     if (frame !== pose?.frame) {
@@ -150,6 +227,7 @@ async function animateMiso() {
     }
     // Scale around the canvas center so a turn keeps the same position.
     canvas.style.transform = `translateX(${offset}px) scaleX(${facing === "right" ? 1 : -1})`;
+    canvas.style.top = `${top}px`;
     pose = { animation, frameIndex, facing, frame, left: offset, top, width: size, height: size };
     return true;
   }
@@ -158,8 +236,7 @@ async function animateMiso() {
     if (inspection) {
       size = Math.min(108 * inspection.zoom, window.innerWidth, Math.max(1, window.innerHeight - 76));
       canvas.style.width = `${size}px`;
-      top = (window.innerHeight - size) / 2 + 8;
-      canvas.style.top = `${top}px`;
+      inspectionTop = (window.innerHeight - size) / 2 + 8;
       paint();
       updateHit();
       return;
@@ -176,8 +253,9 @@ async function animateMiso() {
     const pawOffset = atlas.floorY * scale;
     // The paw and tail outlines extend up to four atlas pixels below floorY.
     const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
-    top = Math.max(0, floor - pawOffset);
-    canvas.style.top = `${top}px`;
+    const floorTop = Math.max(0, floor - pawOffset);
+    const heldTop = Math.max(0, Math.min(floorTop, window.innerHeight - heldBottom * scale));
+    behavior.setSurface({ x: window.screenX, y: window.screenY }, size, floorTop, heldTop);
     paint();
     updateHit();
   }
@@ -190,8 +268,10 @@ async function animateMiso() {
     window.addEventListener("keydown", event => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-      if (key === "i" && !inspection) inspection = new FrameInspector(clocks);
-      else if (key === "Escape" && inspection) inspection = undefined;
+      if (key === "i" && !inspection) {
+        endGrab();
+        inspection = new FrameInspector(clocks);
+      } else if (key === "Escape" && inspection) inspection = undefined;
       else if (!inspection?.handleKey(key)) return;
       event.preventDefault();
       keys.hidden = !inspection;
@@ -218,6 +298,10 @@ async function animateMiso() {
   }
 
   function animate(now: number) {
+    if (pointerId !== null && (!canvas.hasPointerCapture(pointerId) ||
+        now - lastPointerTime >= grabConfig.captureTimeoutMs)) {
+      interrupt();
+    }
     if (advanceTo(now)) updateHit();
     requestAnimationFrame(animate);
   }

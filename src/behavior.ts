@@ -156,6 +156,7 @@ class MisoBehavior {
   beginGrab(pose: SpritePose, result: AnatomyResult) {
     if (this.grab || this.state === "falling" || !result.hit || !result.screen || !result.sprite) return false;
     this.stroke.reset();
+    if (this.state === "petting") this.finishingPet = true;
     if (this.encounter) {
       this.transition(this.encounter.resume, this.encounter.resumeElapsed);
       this.encounter = null;

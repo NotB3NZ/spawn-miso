@@ -6,7 +6,7 @@ const zoneColors: Record<Zone, [number, number, number]> = {
   paws: [0, 221, 240],
 };
 
-function createDebugView(interactions: Interactions | null) {
+function createDebugView(interactions: Interactions | null, floorY: number) {
   const mask = document.querySelector<HTMLCanvasElement>("#hit-mask")!;
   const box = document.querySelector<HTMLElement>("#hit-box")!;
   const marker = document.querySelector<HTMLElement>("#hit-cursor")!;
@@ -49,7 +49,7 @@ function createDebugView(interactions: Interactions | null) {
   }
 
   return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult,
-          behavior: MisoBehavior, buttons: number, inspection?: FrameInspector) => {
+          behavior: MisoBehavior, buttons: number, capture: boolean, inspection?: FrameInspector) => {
     if (lastFrame !== pose.frame) {
       context.putImageData(tintFrame(pose, alpha), 0, 0);
       lastFrame = pose.frame;
@@ -74,7 +74,7 @@ function createDebugView(interactions: Interactions | null) {
       proximity.dataset.state = inspection ? "" : behavior.state === "investigating" ? "investigating" :
         behavior.eligible ? "eligible" : "";
     }
-    const mode = isOverlay ? (result.hit ? "interactive" : "click-through") : "preview";
+    const mode = isOverlay ? (capture || result.hit ? "interactive" : "click-through") : "preview";
     const playback = inspection ? (inspection.playing ? "playing" : "paused") : "";
     const title = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${playback}`;
     const hit = `${result.hit ? "HIT" : "MISS"}  ${mode}`;
@@ -102,6 +102,10 @@ function createDebugView(interactions: Interactions | null) {
       const petEligible = !inspection && !buttons && behavior.canPet && behavior.pettingZone(pose, result);
       const petting = behavior.state === "petting" ? (behavior.finishingPet ? "finishing" : "active") : "inactive";
       const lastStroke = stroke.lastStrokeMs === null ? "—" : `${Math.floor(stroke.lastStrokeMs)} ms`;
+      const anchor = result.grab?.screen;
+      const offset = result.screen && anchor
+        ? { x: result.screen.x - anchor.x, y: result.screen.y - anchor.y } : null;
+      const floor = window.screenY + behavior.floorTop + floorY * pose.height / canvas.height;
       const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;
       info.style.left = onLeft ? "auto" : "2px";
       info.style.right = onLeft ? "2px" : "auto";
@@ -111,7 +115,13 @@ function createDebugView(interactions: Interactions | null) {
         `cursor − tongue (x, y) ${error ? coordinates(error) + " px" : "—"}\n` +
         `hover ${Math.floor(behavior.hoverMs)}/${behaviorConfig.hoverMs} ms  cooldown ${Math.ceil(behavior.cooldown)} ms  eligible ${eligible}\n` +
         `pet ${petting}  eligible ${petEligible ? "yes" : "no"}  last stroke ${lastStroke}\n` +
-        `stroke ${stroke.direction}  ${stroke.distance.toFixed(1)} px  reversals ${stroke.reversals}`;
+        `stroke ${stroke.direction}  ${stroke.distance.toFixed(1)} px  reversals ${stroke.reversals}\n` +
+        `grab ${behavior.pendingGrab ? "pending" : behavior.grab ? "active" : "none"}  ` +
+        `drag ${(behavior.grab?.distance ?? 0).toFixed(1)}/${grabConfig.thresholdPx} px  ` +
+        `buttons ${buttons}  capture ${capture ? "yes" : "no"}\n` +
+        `anchor ${coordinates(anchor ?? null)}  cursor − grab ${coordinates(offset)}\n` +
+        `screen ${coordinates({ x: window.screenX + pose.left, y: window.screenY + pose.top })}  ` +
+        `speed ${behavior.velocity.toFixed(0)} px/s  floor ${floor.toFixed(1)}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +
         `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;

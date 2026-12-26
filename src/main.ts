@@ -17,8 +17,9 @@ if (!preview && process.platform === "darwin") {
   app.setActivationPolicy("accessory");
 }
 
-function overlayBounds() {
+function overlayBounds(expanded = false) {
   const area = screen.getPrimaryDisplay().workArea;
+  if (expanded) return area;
   const height = Math.min(debugHit || debugZones ? 144 : 108, area.height);
   return { x: area.x, y: area.y + area.height - height, width: area.width, height };
 }
@@ -28,9 +29,13 @@ function isMisoFrame(event: IpcMainEvent | IpcMainInvokeEvent, window: BrowserWi
     event.senderFrame?.url === page.href;
 }
 
-function configureMouseInput(overlay: BrowserWindow, page: URL) {
+function configureOverlay(overlay: BrowserWindow, page: URL) {
+  Menu.setApplicationMenu(null);
+  overlay.once("ready-to-show", () => overlay.showInactive());
   const contents = overlay.webContents;
   let interactive = false;
+  let capturing = false;
+  let expanded = false;
   let cursor: Point | null = null;
   let bounds = overlay.getContentBounds();
   let timer: NodeJS.Timeout | undefined;
@@ -42,15 +47,21 @@ function configureMouseInput(overlay: BrowserWindow, page: URL) {
     else overlay.setIgnoreMouseEvents(true, { forward: true });
   }
 
-  function onInteraction(event: IpcMainEvent, value: unknown) {
-    if (timer && typeof value === "boolean" && isMisoFrame(event, overlay, page)) {
-      setInteractive(value);
+  function onInteraction(event: IpcMainEvent, hit: unknown, capture: unknown, airborne: unknown) {
+    if (!timer || !isMisoFrame(event, overlay, page) ||
+        typeof hit !== "boolean" || typeof capture !== "boolean" || typeof airborne !== "boolean") return;
+    capturing = capture;
+    setInteractive(hit || capturing);
+    if (expanded !== airborne) {
+      expanded = airborne;
+      updateBounds();
     }
   }
 
   // Electron reports both the cursor and content bounds in device-independent pixels.
-  // Push only changes, including a single null when the cursor leaves the strip.
+  // Keep screen coordinates stable across strip expansion and display changes.
   function sampleCursor() {
+    if (capturing) return;
     const point = screen.getCursorScreenPoint();
     const x = point.x - bounds.x;
     const y = point.y - bounds.y;
@@ -60,22 +71,30 @@ function configureMouseInput(overlay: BrowserWindow, page: URL) {
         cursor = null;
         contents.send("overlay-cursor", null);
       }
-    } else if (cursor?.x !== x || cursor.y !== y) {
-      cursor = { x, y };
+    } else if (cursor?.x !== point.x || cursor.y !== point.y) {
+      cursor = point;
       contents.send("overlay-cursor", cursor);
     }
   }
 
   function refreshBounds() {
     bounds = overlay.getContentBounds();
-    if (timer) sampleCursor();
+    if (timer) {
+      contents.send("overlay-bounds", bounds);
+      sampleCursor();
+    }
   }
 
   function stopSampling() {
     clearInterval(timer);
     timer = undefined;
     cursor = null;
+    capturing = false;
     setInteractive(false);
+    if (expanded && !overlay.isDestroyed()) {
+      expanded = false;
+      updateBounds();
+    }
   }
 
   function startSampling() {
@@ -93,24 +112,14 @@ function configureMouseInput(overlay: BrowserWindow, page: URL) {
     if (!timer) return;
     stopSampling();
     // Invalidate the renderer's last hit before it resumes processing input.
-    contents.send("overlay-cursor", null);
+    contents.send("overlay-interrupted");
   });
   contents.on("responsive", startSampling);
   contents.on("did-start-loading", stopSampling);
   contents.on("render-process-gone", stopSampling);
-  overlay.once("closed", () => {
-    clearInterval(timer);
-    ipcMain.off("miso-interactive", onInteraction);
-  });
-}
-
-function configureOverlay(overlay: BrowserWindow, page: URL) {
-  Menu.setApplicationMenu(null);
-  configureMouseInput(overlay, page);
-  overlay.once("ready-to-show", () => overlay.showInactive());
 
   function updateBounds() {
-    const bounds = overlayBounds();
+    const bounds = overlayBounds(expanded);
     const current = overlay.getBounds();
     if (bounds.x !== current.x || bounds.y !== current.y ||
         bounds.width !== current.width || bounds.height !== current.height) {
@@ -122,6 +131,8 @@ function configureOverlay(overlay: BrowserWindow, page: URL) {
   screen.on("display-added", updateBounds);
   screen.on("display-removed", updateBounds);
   overlay.once("closed", () => {
+    clearInterval(timer);
+    ipcMain.off("miso-interactive", onInteraction);
     screen.off("display-metrics-changed", updateBounds);
     screen.off("display-added", updateBounds);
     screen.off("display-removed", updateBounds);
