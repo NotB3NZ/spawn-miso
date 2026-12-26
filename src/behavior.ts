@@ -124,6 +124,12 @@ class MisoBehavior {
        this.state === "investigating" || this.state === "petting");
   }
 
+  get needsCursorUpdate() {
+    // A departure must still clear an encounter or finish a session after a miss.
+    return !this.airborne && (this.blocked || this.encounter !== null || this.stroke.zone !== null ||
+      (this.state === "licking" && !this.finishingLick) || (this.state === "petting" && !this.finishingPet));
+  }
+
   get pendingGrab() {
     return !!this.grab && this.state !== "held";
   }
@@ -166,9 +172,12 @@ class MisoBehavior {
     if (this.state === "running") this.faceInwardAtEdge();
   }
 
-  setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop) {
+  setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop,
+             left = this.left, right = this.right) {
     // Preserve the screen position during a fall, even if the work area moves.
     const screenY = this.origin.y + this.y;
+    if (this.state === "falling") this.x += this.origin.x - origin.x;
+    this.setBounds(left, right);
     this.origin = origin;
     this.size = size;
     this.floorTop = floorTop;
@@ -341,12 +350,14 @@ class MisoBehavior {
     return petZone(zones) ?? zone;
   }
 
-  private observeStroke(pose: SpritePose, result: AnatomyResult, buttons: number) {
+  private observeStroke(pose: SpritePose, result: AnatomyResult, buttons: number, pointerMotion: boolean) {
     if (!result.screen || !result.source || buttons) {
       if (this.state === "petting") this.finishingPet = true;
       else this.stroke.reset();
       return false;
     }
+    // A polled position carries no button state. Only pointer motion can establish a gesture.
+    if (!pointerMotion) return false;
     const zone = this.pettingZone(pose, result);
     const confirmed = this.stroke.observe(result.screen, zone, pose.width / this.referenceSize);
     if (!confirmed || this.state === "petting") return false;
@@ -358,15 +369,15 @@ class MisoBehavior {
   }
 
   // Called for cursor events and pose changes. Return true when the displayed pose must change.
-  observe(pose: SpritePose, result: AnatomyResult, buttons = 0) {
+  observe(pose: SpritePose, result: AnatomyResult, buttons = 0, pointerMotion = true) {
     if (this.grab || this.airborne) return false;
-    if (this.canPet && this.observeStroke(pose, result, buttons)) return true;
+    if (this.canPet && this.observeStroke(pose, result, buttons, pointerMotion)) return true;
     if (this.state === "petting") return false;
     if (this.encounter) {
       const { cursor, resume, resumeElapsed } = this.encounter;
       // Fractional screen coordinates can round an exact 4 px displacement slightly upward.
       const aim = lickAim(pose, result);
-      if (aim && result.screen && Math.hypot(result.screen.x - cursor.x, result.screen.y - cursor.y)
+      if (!buttons && aim && result.screen && Math.hypot(result.screen.x - cursor.x, result.screen.y - cursor.y)
           <= behaviorConfig.cursorTolerancePx + 1e-7) {
         this.encounter.aim = aim;
         return false;
@@ -378,7 +389,7 @@ class MisoBehavior {
     }
     if (this.state === "licking") {
       // Once the cursor leaves, finish this cycle even if it returns before the last frame.
-      if (!this.finishingLick) this.finishingLick = !this.lickRegion(result)?.withinReach;
+      if (!this.finishingLick) this.finishingLick = !!buttons || !this.lickRegion(result)?.withinReach;
       if (!this.finishingLick) return false;
     }
     if (this.blocked && this.separated(pose, result.sprite)) this.blocked = false;

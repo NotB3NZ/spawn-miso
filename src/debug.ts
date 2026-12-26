@@ -74,7 +74,7 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
       proximity.dataset.state = inspection ? "" : behavior.state === "investigating" ? "investigating" :
         behavior.eligible ? "eligible" : "";
     }
-    const mode = isOverlay ? (capture || result.hit ? "interactive" : "click-through") : "preview";
+    const mode = isOverlay ? (capture || (!buttons && result.hit) ? "interactive" : "click-through") : "preview";
     const playback = inspection ? (inspection.playing ? "playing" : "paused") : "";
     const title = `${pose.animation}[${pose.frameIndex}] ${pose.facing}  ${playback}`;
     const hit = `${result.hit ? "HIT" : "MISS"}  ${mode}`;

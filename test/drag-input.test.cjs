@@ -27,6 +27,7 @@ async function overlay() {
   let time = 0;
   let paint;
   let onBounds;
+  let sample;
   let interrupt;
   const routes = [];
   const context = vm.createContext({
@@ -34,7 +35,7 @@ async function overlay() {
     performance: { now: () => time },
     requestAnimationFrame: callback => { paint = callback; },
     loadSpriteMetadata: async () => ({ ...atlas, interactions }),
-    onOverlayCursor: (_cursor, cancel, bounds) => { interrupt = cancel; onBounds = bounds; },
+    onOverlayCursor: (cursor, cancel, bounds) => { sample = cursor; interrupt = cancel; onBounds = bounds; },
     setMisoInteractive: (hit, capture, airborne) => routes.push({ hit, capture, airborne }),
     Image: class {
       naturalWidth = sheet.width;
@@ -60,7 +61,7 @@ async function overlay() {
     window.dispatchEvent(event);
   }
   tick(0);
-  return { canvas, window, document, routes, tick, pointer, onBounds, interrupt };
+  return { canvas, window, document, routes, tick, pointer, onBounds, interrupt, sample };
 }
 
 test("the renderer captures only primary presses on opaque pixels and keeps a click in the strip", async () => {
@@ -162,7 +163,7 @@ test("screen-space movement survives expansion and release restores click-throug
 });
 
 test("lost capture, missing button state, cancellation and interruption all release the drag", async () => {
-  for (const cause of ["lost", "no buttons", "cancel", "blur", "unresponsive", "timeout"]) {
+  for (const cause of ["lost", "no buttons", "cancel", "blur", "unresponsive", "mouseup", "capture check"]) {
     const { pointer, canvas, window, routes, tick, onBounds, interrupt } = await overlay();
     pointer("pointerdown", 300, 55);
     pointer("pointermove", 300, 49);
@@ -176,11 +177,89 @@ test("lost capture, missing button state, cancellation and interruption all rele
     else if (cause === "cancel") pointer("pointercancel", 225, 200, 0);
     else if (cause === "blur") window.dispatchEvent(new Event("blur"));
     else if (cause === "unresponsive") interrupt();
-    else tick(30000);
+    else if (cause === "mouseup") window.dispatchEvent(Object.assign(new Event("mouseup"), { button: 0 }));
+    else {
+      canvas.releasePointerCapture(1);
+      tick(1);
+    }
     assert.equal(canvas.hasPointerCapture(1), false, cause);
     assert.equal(routes.at(-1).capture, false, cause);
     assert.equal(routes.at(-1).airborne, true, cause);
     tick(1100);
     assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false }, cause);
   }
+});
+
+test("a stationary captured hold survives an extended pause, including after the original timeout", async () => {
+  const { pointer, canvas, routes, tick, onBounds, sample } = await overlay();
+  pointer("pointerdown", 300, 55);
+  pointer("pointermove", 300, 49);
+  onBounds({ x: -200, y: -150, width: 600, height: 908 });
+  pointer("pointermove", 225, 200);
+  tick(60000);
+  sample({ x: 25, y: 50 });
+  tick(60000);
+  assert.equal(canvas.hasPointerCapture(1), true);
+  assert.deepEqual(routes.at(-1), { hit: true, capture: true, airborne: true });
+  pointer("pointerup", 225, 200, 0);
+  tick(1100);
+  assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false });
+});
+
+test("only an unresolved disagreement between captured motion and the sampled cursor triggers recovery", async () => {
+  const { pointer, canvas, routes, tick, onBounds, sample } = await overlay();
+  pointer("pointerdown", 300, 55);
+  pointer("pointermove", 300, 49);
+  onBounds({ x: -200, y: -150, width: 600, height: 908 });
+  pointer("pointermove", 225, 200);
+  sample({ x: 70, y: 75 });
+  tick(500);
+  pointer("pointermove", 270, 225);
+  tick(30000);
+  assert.equal(canvas.hasPointerCapture(1), true);
+  sample({ x: 160, y: 180 });
+  tick(999);
+  assert.equal(canvas.hasPointerCapture(1), true);
+  tick(1);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: true });
+  tick(1100);
+  assert.equal(routes.at(-1).airborne, false);
+});
+
+test("a button held outside the overlay keeps the gesture click-through until release or departure", async () => {
+  for (const buttons of [1, 2, 4]) {
+    const { pointer, canvas, routes, sample, tick } = await overlay();
+    pointer("pointermove", 290, 64, 0);
+    assert.equal(routes.at(-1).hit, true);
+    pointer("pointermove", 280, 64, buttons);
+    assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false });
+    for (const x of [290, 300, 290, 300]) {
+      sample({ x: x - 200, y: 714 });
+      pointer("pointermove", x, 64, buttons);
+      tick(50);
+    }
+    assert.equal(canvas.hasPointerCapture(1), false);
+    assert.equal(routes.at(-1).hit, false);
+    if (buttons === 1) pointer("pointerup", 370, 64, 0);
+    else sample(null);
+    tick(900);
+    assert.equal(canvas.style.transform, "translateX(246px) scaleX(1)");
+    pointer("pointermove", 290, 64, 0);
+    assert.equal(routes.at(-1).hit, true);
+  }
+});
+
+test("polled positions cannot manufacture strokes, but pointer movement still pets Miso", async () => {
+  const { pointer, canvas, sample, tick } = await overlay();
+  for (const x of [290, 300, 290]) {
+    sample({ x: x - 200, y: 714 });
+    tick(50);
+  }
+  tick(950);
+  assert.ok(canvas.style.transform.startsWith("translateX(246"));
+  for (const x of [290, 300, 290]) pointer("pointermove", x, 64, 0);
+  const stopped = canvas.style.transform;
+  tick(200);
+  assert.equal(canvas.style.transform, stopped);
 });

@@ -74,7 +74,7 @@ async function animateMiso() {
   let expanded = false;
   let pointerId: number | null = null;
   let overlay: Viewport | undefined;
-  let lastPointerTime = 0;
+  let captureMismatchSince: number | null = null;
   let clickHit: AnatomyResult | null = null;
   let previousTime: number | undefined;
 
@@ -98,10 +98,10 @@ async function animateMiso() {
 
   function endGrab(completed = false) {
     if (pointerId === null) return;
-    if (!completed) advanceTo(performance.now());
+    if (!completed) advanceTo(performance.now(), false);
     const id = pointerId;
     pointerId = null;
-    buttons = 0;
+    captureMismatchSince = null;
     behavior.releaseGrab(completed);
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     paint();
@@ -115,20 +115,34 @@ async function animateMiso() {
     else updateCursor(null);
   }
 
+  function sampleCursor(point: SpritePoint | null) {
+    if (pointerId !== null) {
+      const drag = behavior.grab;
+      if (point && drag && Math.hypot(point.x - drag.cursor.x, point.y - drag.cursor.y) > grabConfig.captureDriftPx) {
+        captureMismatchSince ??= performance.now();
+      } else {
+        captureMismatchSince = null;
+      }
+      return;
+    }
+    // Leaving the strip can hide a button release from Chromium.
+    if (!point) buttons = 0;
+    updateCursor(point);
+  }
+
   function pointerInput(event: PointerEvent) {
     if (pointerId !== null && event.pointerId !== pointerId) return;
     buttons = event.buttons;
     const point = screenPoint(event);
     if (!pose || inspection) return updateCursor(point);
     const now = performance.now();
-    advanceTo(now);
+    advanceTo(now, pointerId === null);
     cursor = point;
     if (event.type === "pointerdown") {
       clickHit = null;
       if (event.button === 0 && (buttons & 1) && event.pointerType === "mouse" &&
           behavior.beginGrab(pose, query(point, pose))) {
         pointerId = event.pointerId;
-        lastPointerTime = now;
         try {
           canvas.setPointerCapture(pointerId);
         } catch {
@@ -138,7 +152,7 @@ async function animateMiso() {
         }
       }
     } else if (pointerId !== null) {
-      lastPointerTime = now;
+      captureMismatchSince = null;
       const completed = event.type === "pointerup" && event.button === 0 && canvas.hasPointerCapture(pointerId);
       if (completed || (buttons & 1)) behavior.moveGrab(point);
       if (!(buttons & 1)) {
@@ -148,22 +162,26 @@ async function animateMiso() {
       }
     }
     paint();
-    updateHit();
+    updateHit(event.type === "pointermove");
   }
 
   // Captured pointer events carry button state and take precedence over sampled cursor positions.
-  if (isOverlay) onOverlayCursor(point => {
-    if (pointerId === null) updateCursor(point);
-  }, interrupt, bounds => {
+  if (isOverlay) onOverlayCursor(sampleCursor, interrupt, bounds => {
     overlay = bounds;
     if (pose) resize();
   });
   window.addEventListener("pointermove", pointerInput);
   window.addEventListener("pointerdown", pointerInput);
   window.addEventListener("pointerup", pointerInput);
-  window.addEventListener("pointercancel", interrupt);
+  window.addEventListener("pointercancel", event => {
+    if (pointerId === null || event.pointerId === pointerId) interrupt();
+  });
+  window.addEventListener("mouseup", event => {
+    // A normal pointerup has already ended the grab before its compatibility mouseup.
+    if (pointerId !== null && event.button === 0) interrupt();
+  });
   canvas.addEventListener("lostpointercapture", event => {
-    if (event.pointerId === pointerId) endGrab();
+    if (event.pointerId === pointerId) interrupt();
   });
   window.addEventListener("blur", interrupt);
   document.addEventListener("visibilitychange", () => {
@@ -205,24 +223,42 @@ async function animateMiso() {
     return queryAnatomy(local, pose, masks.get(pose.frame)!, interactions, origin);
   }
 
-  function updateHit() {
-    if (!pose || (!cursor && !interactive && !expanded && !debug && behavior.eligible)) return;
+  function updateRouting(hit: boolean) {
+    const capture = pointerId !== null;
+    const acceptsInput = capture || (!buttons && hit);
+    if (isOverlay && (acceptsInput !== interactive || capture !== capturing || behavior.airborne !== expanded)) {
+      interactive = acceptsInput;
+      capturing = capture;
+      expanded = behavior.airborne;
+      setMisoInteractive(interactive, capturing, expanded);
+    }
+  }
+
+  function updateHit(pointerMotion = false) {
+    if (!pose) return;
+    if (!debug) {
+      // Capture already owns the input. Outside the sprite and nose reach, only
+      // a pending interaction needs to see a departure.
+      const area = viewport();
+      const reach = interactions ? interactions.noseProximity.forward * size / interactions.noseProximity.referenceSize : 0;
+      const outside = !cursor || cursor.x < area.x + pose.left - reach ||
+        cursor.x > area.x + pose.left + pose.width + reach ||
+        cursor.y < area.y + pose.top || cursor.y >= area.y + pose.top + pose.height;
+      if (pointerId !== null || (outside && !behavior.needsCursorUpdate)) {
+        updateRouting(false);
+        return;
+      }
+    }
     let result = query(cursor, pose);
-    const changed = !inspection && behavior.observe(pose, result, buttons);
+    const changed = !inspection && behavior.observe(pose, result, buttons, pointerMotion);
     if (changed) {
       // The new pose may have a different silhouette. Use it for routing immediately.
       paint();
       result = query(cursor, pose);
     }
     // Nose proximity is informational. Only opaque pixels change mouse routing.
-    const capture = pointerId !== null;
-    if (isOverlay && ((!capture && result.hit !== interactive) || capture !== capturing || behavior.airborne !== expanded)) {
-      interactive = result.hit || capture;
-      capturing = capture;
-      expanded = behavior.airborne;
-      setMisoInteractive(interactive, capturing, expanded);
-    }
-    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, capture, viewport(), inspection);
+    updateRouting(result.hit);
+    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, pointerId !== null, viewport(), inspection);
   }
 
   if (debugHit || debugZones) {
@@ -251,8 +287,10 @@ async function animateMiso() {
       context.drawImage(sheet, ...frame.rect, 0, 0, canvas.width, canvas.height);
     }
     // Scale around the canvas center so a turn keeps the same position.
-    canvas.style.transform = `translateX(${offset}px) scaleX(${facing === "right" ? 1 : -1})`;
-    canvas.style.top = `${top}px`;
+    if (offset !== pose?.left || facing !== pose.facing) {
+      canvas.style.transform = `translateX(${offset}px) scaleX(${facing === "right" ? 1 : -1})`;
+    }
+    if (top !== pose?.top) canvas.style.top = `${top}px`;
     pose = { animation, frameIndex, facing, frame, left: offset, top, width: size, height: size };
     return true;
   }
@@ -272,7 +310,6 @@ async function animateMiso() {
     const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
     const left = canWalk ? edgePadding : available / 2;
-    behavior.setBounds(left, available - left);
 
     // Align the atlas floor with the same line for every pose.
     const scale = size / canvas.height;
@@ -281,7 +318,7 @@ async function animateMiso() {
     const floor = isOverlay ? area.height - 4 * scale : area.height * 0.72;
     const floorTop = Math.max(0, floor - pawOffset);
     const heldTop = Math.max(0, Math.min(floorTop, area.height - heldBottom * scale));
-    behavior.setSurface(area, size, floorTop, heldTop);
+    behavior.setSurface(area, size, floorTop, heldTop, left, available - left);
     paint();
     updateHit();
   }
@@ -306,7 +343,7 @@ async function animateMiso() {
     });
   }
 
-  function advanceTo(now: number) {
+  function advanceTo(now: number, repaint = true) {
     const delta = Math.max(0, now - (previousTime ?? now));
     previousTime = Math.max(now, previousTime ?? now);
     const previousCooldown = behavior.cooldown;
@@ -320,12 +357,12 @@ async function animateMiso() {
       previousCycles !== behavior.lickCycles || previousPlaying !== inspection?.playing ||
       previousDistance !== behavior.stroke.distance ||
       (!inspection && (behavior.pendingGrab || behavior.state === "investigating" || behavior.state === "petting"));
-    return paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown);
+    return repaint && (paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown));
   }
 
   function animate(now: number) {
-    if (pointerId !== null && (!canvas.hasPointerCapture(pointerId) ||
-        now - lastPointerTime >= grabConfig.captureTimeoutMs)) {
+    if (pointerId !== null && (!canvas.hasPointerCapture(pointerId) || !(buttons & 1) ||
+        (captureMismatchSince !== null && now - captureMismatchSince >= grabConfig.captureRecoveryMs))) {
       interrupt();
     }
     if (advanceTo(now)) updateHit();
