@@ -1,6 +1,4 @@
 const behaviorConfig = {
-  walkSpeedPxPerSecond: 64,
-  runSpeedPxPerSecond: 192,
   runDurationMs: 1500,
   runCenterTolerancePx: 4,
   postRunIdleMs: 1200,
@@ -74,7 +72,7 @@ class MisoBehavior {
   grab: Grab | null = null;
   lastGesture: MouseGesture = "none";
   private origin: SpritePoint = { x: 0, y: 0 };
-  private size = 108;
+  private size: number;
   private heldBottom = 0;
   lickCycles = 0;
   finishingLick = false;
@@ -92,7 +90,9 @@ class MisoBehavior {
   private readonly referenceSize;
 
   constructor(private clocks: Record<AnimationName, FrameClock>, private interactions: Interactions | null,
-              public x: number, private masks?: ReadonlyMap<SpriteFrame, Uint8Array>) {
+              public x: number, private masks: ReadonlyMap<SpriteFrame, Uint8Array> | undefined,
+              private readonly preferences: import("./preferences").Preferences) {
+    this.size = preferences.size;
     this.bounds = interactions?.animations.lick[3]?.tongue ? encounterBounds(interactions) : null;
     this.referenceSize = interactions?.noseProximity.referenceSize ?? 108;
   }
@@ -110,7 +110,7 @@ class MisoBehavior {
   }
 
   get eligible() {
-    return !this.grab && !!this.bounds && !this.blocked && this.cooldown === 0 &&
+    return this.preferences.interactions.licking && !this.grab && !!this.bounds && !this.blocked && this.cooldown === 0 &&
       (this.state === "idle" || this.state === "walking");
   }
 
@@ -119,7 +119,7 @@ class MisoBehavior {
   }
 
   get canPet() {
-    return !this.grab && !!this.interactions && !this.finishingPet &&
+    return this.preferences.interactions.petting && !this.grab && !!this.interactions && !this.finishingPet &&
       (this.state === "walking" || this.state === "idle" ||
        this.state === "investigating" || this.state === "petting");
   }
@@ -141,13 +141,17 @@ class MisoBehavior {
   get movementSpeed() {
     if (this.state === "falling") return this.velocity;
     if (this.pendingGrab || this.left === this.right) return 0;
-    if (this.state === "running") return behaviorConfig.runSpeedPxPerSecond;
-    if (this.state === "walking") return behaviorConfig.walkSpeedPxPerSecond;
+    if (this.state === "running") return this.preferences.runningSpeed;
+    if (this.state === "walking") return this.preferences.walkingSpeed;
     return 0;
   }
 
+  get acceptsClicks() {
+    return this.preferences.interactions.dragging || this.preferences.interactions.zoomies;
+  }
+
   get canQuickClick() {
-    return !this.airborne && this.state !== "running" &&
+    return this.preferences.interactions.zoomies && !this.airborne && this.state !== "running" &&
       (!this.grab || (this.grab.runDirection !== null && this.grab.pressMs <= grabConfig.quickClickMs));
   }
 
@@ -188,7 +192,7 @@ class MisoBehavior {
   }
 
   beginGrab(pose: SpritePose, result: AnatomyResult) {
-    if (this.grab || this.airborne || !result.hit || !result.screen || !result.sprite || !result.local) return false;
+    if (!this.acceptsClicks || this.grab || this.airborne || !result.hit || !result.screen || !result.sprite || !result.local) return false;
     this.stroke.reset();
     if (this.state === "petting") this.finishingPet = true;
     if (this.encounter) {
@@ -203,7 +207,7 @@ class MisoBehavior {
     const away = Math.abs(dx) <= tolerance ? this.direction : dx < 0 ? 1 : -1;
     this.grab = {
       start: result.screen, cursor: result.screen, contact: result.sprite, distance: 0, pose,
-      pressMs: 0, runDirection: this.state === "running" ? null : away,
+      pressMs: 0, runDirection: this.canQuickClick ? away : null,
     };
     return true;
   }
@@ -219,9 +223,14 @@ class MisoBehavior {
     const grab = this.grab;
     if (!grab) return;
     grab.cursor = cursor;
-    grab.distance = Math.hypot(cursor.x - grab.start.x, cursor.y - grab.start.y);
+    grab.distance = Math.max(grab.distance, Math.hypot(cursor.x - grab.start.x, cursor.y - grab.start.y));
     if (this.state !== "held") {
       if (grab.distance < grabConfig.thresholdPx) return;
+      // A drag-sized excursion disqualifies the click even if the cursor returns to the press point.
+      if (!this.preferences.interactions.dragging) {
+        grab.runDirection = null;
+        return;
+      }
       this.interruptInteraction();
       this.transition("held");
     }
@@ -245,7 +254,7 @@ class MisoBehavior {
       this.velocity = 0;
       if (this.y >= this.floorTop) this.land();
       else this.transition("falling", this.elapsed);
-    } else if (!completed) {
+    } else if (!completed || grab.distance >= grabConfig.thresholdPx) {
       this.lastGesture = "cancelled";
     } else if (grab.pressMs > grabConfig.quickClickMs) {
       this.lastGesture = "long hold";
@@ -416,7 +425,7 @@ class MisoBehavior {
   private remainingTime() {
     switch (this.state) {
       case "walking":
-        return Math.abs(this.destination - this.x) * 1000 / behaviorConfig.walkSpeedPxPerSecond;
+        return Math.abs(this.destination - this.x) * 1000 / this.preferences.walkingSpeed;
       case "running": return this.runRemainingMs;
       case "postRunIdle": return behaviorConfig.postRunIdleMs - this.elapsed;
       case "idle":

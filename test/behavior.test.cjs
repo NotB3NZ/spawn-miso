@@ -5,6 +5,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const atlas = require("../assets/miso-original-sprites.json");
 const interactions = require("../assets/miso-interactions.json");
+const { defaults } = require("../dist/preferences.js");
 
 const browser = vm.createContext({});
 for (const script of ["hit-test", "anatomy", "inspection", "stroke", "grab", "behavior"]) {
@@ -21,12 +22,89 @@ const masks = new Map(Object.values(atlas.animations).flatMap(animation =>
 ));
 const origin = { x: -200, y: 650 };
 
-function create(x = 100, left = 6, right = 600) {
-  const behavior = new MisoBehavior(clocks, interactions, x, masks);
+function create(x = 100, left = 6, right = 600, preferences = defaults()) {
+  const behavior = new MisoBehavior(clocks, interactions, x, masks, preferences);
   behavior.setBounds(left, right);
-  behavior.setSurface(origin, 108, 8.5);
+  behavior.setSurface(origin, preferences.size, 8.5);
   return behavior;
 }
+
+test("configured speeds control distance and edge timing at different frame rates", () => {
+  for (const hz of [30, 60, 144]) {
+    const settings = { ...defaults(), walkingSpeed: 80, runningSpeed: 240 };
+    const b = create(100, 6, 900, settings);
+    const advance = seconds => {
+      for (let i = 0; i < seconds * hz; i++) b.advance(1000 / hz);
+    };
+    b.advance(1100);
+    advance(1);
+    assert.equal(b.state, "walking");
+    assert.ok(Math.abs(b.x - 180) < 1e-6);
+    assert.equal(press(b, 30).accepted, true);
+    b.releaseGrab(true);
+    advance(1.5);
+    assert.equal(b.state, "postRunIdle");
+    assert.ok(Math.abs(b.x - 540) < 1e-6);
+    b.advance(1200);
+    assert.equal(b.state, "walking");
+    b.advance(4500);
+    assert.equal(b.x, 900);
+    assert.equal(b.state, "idle");
+  }
+});
+
+test("licking and stroking can be enabled separately, including when clicks pass through", () => {
+  for (const licking of [true, false]) {
+    for (const petting of [true, false]) {
+      const preferences = { ...defaults(), interactions: { licking, petting, dragging: false, zoomies: false } };
+      const b = create(100, 6, 600, preferences);
+      assert.equal(b.acceptsClicks, false);
+      assert.equal(press(b).accepted, false);
+      observe(b, inFront(b));
+      assert.equal(b.state, licking ? "investigating" : "idle");
+      b.advance(400);
+      assert.equal(b.state, licking ? "licking" : "idle");
+      const other = create(100, 6, 600, preferences);
+      for (const x of [44, 54, 44]) stroke(other, petPoint(other, x, 56));
+      assert.equal(other.state, petting ? "petting" : "idle");
+      if (!petting && !licking) {
+        other.advance(1100);
+        assert.equal(other.state, "walking");
+      }
+    }
+  }
+});
+
+test("drag-only and zoomies-only presses preserve the click-versus-drag threshold", () => {
+  const settings = defaults();
+  settings.interactions.dragging = false;
+  const click = create(100, 6, 600, settings);
+  assert.equal(press(click).accepted, true);
+  click.releaseGrab(true);
+  assert.equal(click.state, "running");
+  const moved = create(100, 6, 600, settings);
+  const { result } = press(moved);
+  moved.moveGrab({ x: result.screen.x + 5, y: result.screen.y });
+  assert.equal(moved.airborne, false);
+  moved.moveGrab(result.screen);
+  moved.releaseGrab(true);
+  assert.equal(moved.state, "idle");
+  assert.equal(moved.lastGesture, "cancelled");
+
+  const dragOnly = defaults();
+  dragOnly.interactions.zoomies = false;
+  const drag = create(100, 6, 600, dragOnly);
+  assert.equal(press(drag).accepted, true);
+  drag.releaseGrab(true);
+  assert.equal(drag.state, "idle");
+  assert.equal(drag.canQuickClick, false);
+  lift(drag, 300);
+  assert.equal(drag.state, "held");
+  drag.releaseGrab(true);
+  assert.equal(drag.state, "falling");
+  drag.advance(1000);
+  assert.equal(drag.state, "postLandingIdle");
+});
 
 function pose(b, size = 108) {
   return {

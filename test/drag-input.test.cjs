@@ -5,20 +5,21 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const atlas = require("../assets/miso-original-sprites.json");
 const interactions = require("../assets/miso-interactions.json");
+const { defaults } = require("../dist/preferences.js");
 
 // Exercise the actual renderer listeners and routing with a controllable pointer and clock.
 const sheet = { width: 1296, height: 1296, data: new Uint8ClampedArray(1296 * 1296 * 4).fill(255) };
 sheet.data[3] = 0;
 sheet.data.fill(0, (864 + 201) * sheet.width * 4, 1080 * sheet.width * 4);
 
-async function overlay() {
+async function overlay(preferences = defaults()) {
   const window = Object.assign(new EventTarget(), {
     location: { search: "?mode=overlay" },
-    screenX: -200, screenY: 650, innerWidth: 600, innerHeight: 108,
+    screenX: -200, screenY: 650, innerWidth: 600, innerHeight: preferences.size,
   });
   const canvas = Object.assign(new EventTarget(), {
     width: 216, height: 216, clientWidth: 108, style: {},
-    getContext: () => ({ clearRect() {}, drawImage() {} }),
+    getContext: () => ({ clearRect() {}, drawImage(_sheet, x, y) { canvas.source = [x, y]; } }),
     setPointerCapture(id) { this.pointerId = id; },
     hasPointerCapture(id) { return this.pointerId === id; },
     releasePointerCapture() { this.pointerId = null; },
@@ -34,7 +35,7 @@ async function overlay() {
     window, document, URL, URLSearchParams, console,
     performance: { now: () => time },
     requestAnimationFrame: callback => { paint = callback; },
-    loadSpriteMetadata: async () => ({ ...atlas, interactions }),
+    loadSpriteMetadata: async () => ({ ...atlas, interactions, preferences }),
     reportMisoPaint: success => assert.equal(success, true),
     onOverlayCursor: (cursor, cancel, bounds) => { sample = cursor; interrupt = cancel; onBounds = bounds; },
     setMisoInteractive: (hit, capture, airborne) => routes.push({ hit, capture, airborne }),
@@ -64,6 +65,45 @@ async function overlay() {
   tick(0);
   return { canvas, window, document, routes, tick, pointer, onBounds, interrupt, sample };
 }
+
+test("the configured sprite fits the floor and preserves the opaque hit region at both size limits", async () => {
+  for (const size of [54, 216]) {
+    const { canvas, pointer, routes, onBounds, tick } = await overlay({ ...defaults(), size });
+    const scale = size / atlas.frameSize[1];
+    assert.equal(canvas.style.width, size + "px");
+    assert.equal(parseFloat(canvas.style.top) + atlas.floorY * scale, size - 4 * scale);
+    pointer("pointerdown", 300, size / 2);
+    assert.equal(canvas.hasPointerCapture(1), true);
+    pointer("pointermove", 300, size / 2 - 10);
+    assert.equal(routes.at(-1).airborne, true);
+    onBounds({ x: -200, y: 0, width: 600, height: 650 + size });
+    pointer("pointerup", 300, 100, 0);
+    tick(2000);
+    assert.equal(routes.at(-1).airborne, false);
+    onBounds({ x: -200, y: 650, width: 600, height: size });
+    assert.equal(parseFloat(canvas.style.top) + atlas.floorY * scale, size - 4 * scale);
+    onBounds({ x: -200, y: 650, width: 600, height: 40 });
+    assert.equal(canvas.style.width, "40px");
+  }
+});
+
+test("hover-only input passes clicks through while cursor samples and motion still drive gestures", async () => {
+  const settings = defaults();
+  settings.interactions.dragging = settings.interactions.zoomies = false;
+  const { canvas, routes, pointer, sample, tick } = await overlay(settings);
+  pointer("pointermove", 300, 55, 0);
+  pointer("pointerdown", 300, 55);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  pointer("pointerup", 300, 55, 0);
+  sample({ x: -200 + 246 + 97, y: 650 + 8.5 + 44.75 });
+  tick(400);
+  assert.deepEqual(canvas.source, atlas.animations.lick.frames[0].rect.slice(0, 2));
+  const pet = await overlay(settings);
+  for (const x of [290, 300, 290]) pet.pointer("pointermove", x, 64.5, 0);
+  assert.deepEqual(pet.canvas.source, atlas.animations.petted.frames[0].rect.slice(0, 2));
+  assert.deepEqual(routes, []);
+  assert.deepEqual(pet.routes, []);
+});
 
 test("the renderer captures only primary presses on opaque pixels and keeps a click in the strip", async () => {
   const { pointer, canvas, routes, tick } = await overlay();

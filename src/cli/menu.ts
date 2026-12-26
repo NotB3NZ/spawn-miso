@@ -1,5 +1,7 @@
 import { emitKeypressEvents, type Key } from "node:readline";
 import { manage, type Action } from "./lifecycle";
+import { readPreferences } from "../config";
+import { Customize } from "./customize";
 
 const items = ["Summon Miso", "Dismiss Miso", "Customize Miso", "View Commands", "About Miso", "Exit"];
 const cat = [
@@ -12,7 +14,6 @@ const cat = [
 ];
 const about = "Miso is an orange American Shorthair mix, recreated as an interactive pixel-art desktop companion.";
 const subtitle = "Your little desktop companion.";
-const unavailable = "Customization is unavailable until milestone 4.2.";
 const orange = "1;38;5;208";
 const amber = "38;5;214";
 
@@ -29,16 +30,18 @@ function wrap(text: string, width: number) {
   return [...lines, line];
 }
 
-export async function menu(version: string, commands: string[][]) {
+export async function menu(version: string, commands: string[][], directConfig = false) {
   const { stdin, stdout, env } = process;
   const ansi = env.TERM !== "dumb";
   const color = ansi && env.NO_COLOR === undefined;
   const unicode = ansi && /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || "");
   const style = (code: string, text: string) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
+  const marker = unicode ? "› " : "> ";
   const raw = stdin.isRaw;
   const controller = new AbortController();
   let selected = 0;
   let detail = false;
+  let customize: Customize | undefined;
   let status = "Checking Miso...";
   let busy = false;
   let closed = false;
@@ -48,35 +51,38 @@ export async function menu(version: string, commands: string[][]) {
     const height = stdout.rows || 24;
     const title = style(orange, "MISO SPAWN") + "  " + style("2", "v" + version);
     const lines: string[] = [];
-    if (width >= 46 && height >= 21) {
+    if (width >= 46 && height >= (customize ? 23 : 21) && !detail) {
       const header = ["", title, subtitle, "", "", ""];
       cat.forEach((line, index) => lines.push(style(orange, line) + "  " + header[index]));
     } else {
       lines.push(title, ...wrap(subtitle, width));
     }
     lines.push("");
-    if (detail) {
+    if (customize) {
+      lines.push(...customize.draw({
+        width, marker, wrap,
+        highlight: text => style(orange, text),
+        accent: text => style(amber, text),
+        dim: text => style("2", text),
+      }));
+    } else if (detail) {
       lines.push(style(amber, items[selected]), "");
       if (selected === 3) {
         for (const [name, description] of commands) {
-          if (width >= 52) lines.push(style(amber, name.padEnd(22)) + description);
-          else lines.push(name, ...wrap(description, width - 2).map(line => "  " + line));
+          if (width >= 37 + description.length) lines.push(style(amber, name.padEnd(37)) + description);
+          else lines.push(...wrap(name, width).map(line => style(amber, line)), ...wrap(description, width - 2).map(line => "  " + line));
         }
       } else {
-        lines.push(...wrap(selected === 4 ? about : unavailable, width));
+        lines.push(...wrap(about, width));
       }
       lines.push("", style("2", "Esc or Enter to return"));
     } else {
       const dot = unicode ? "● " : "* ";
       lines.push(...wrap(dot + status, width).map(line => style(amber, line)), "");
-      const marker = unicode ? "› " : "> ";
       items.forEach((item, index) => {
         const active = index === selected;
         const label = (active ? marker : "  ") + item;
-        const suffix = index === 2 ? "  [unavailable until 4.2]" : "";
-        lines.push((active ? style(orange, label) : label) +
-          (label.length + suffix.length <= width ? style("2", suffix) : ""));
-        if (suffix && label.length + suffix.length > width) lines.push(style("2", "  [unavailable]"));
+        lines.push(active ? style(orange, label) : label);
       });
       const arrows = unicode ? "↑ ↓" : "Up/Down";
       lines.push("", ...wrap(`${arrows} Move   Enter Select   Ctrl+C Exit`, width).map(line => style("2", line)));
@@ -97,15 +103,43 @@ export async function menu(version: string, commands: string[][]) {
     if (!closed) draw();
   }
 
+  async function openCustomization() {
+    busy = true;
+    try {
+      const { preferences, warnings } = await readPreferences();
+      customize = new Customize(preferences, warnings);
+    } catch (error) {
+      if (directConfig) throw error;
+      status = (error as Error).message;
+    }
+    busy = false;
+    if (!closed) draw();
+  }
+
   let finish!: () => void;
   let fail!: (error: Error) => void;
   const done = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
   const render = () => {
     try { draw(); } catch (error) { fail(error as Error); }
   };
-  function keypress(_input: string, key: Key) {
+  function keypress(input: string, key: Key) {
     if (key.ctrl && key.name === "c") return finish();
     if (busy) return;
+    if (customize) {
+      const result = customize.handle(input, key);
+      if (result === true) {
+        if (directConfig) return finish();
+        customize = undefined;
+        void update("status").catch(fail);
+      } else if (result instanceof Promise) {
+        busy = true;
+        void result.then(() => {
+          busy = false;
+          if (!closed) render();
+        }).catch(fail);
+      } else render();
+      return;
+    }
     if (detail) {
       if (key.name === "escape" || key.name === "return") {
         detail = false;
@@ -118,6 +152,7 @@ export async function menu(version: string, commands: string[][]) {
     else if (key.name === "return") {
       if (selected === 5) return finish();
       if (selected < 2) return void update(selected === 0 ? "start" : "stop").catch(fail);
+      if (selected === 2) return void openCustomization().catch(fail);
       detail = true;
     } else return;
     render();
@@ -135,7 +170,7 @@ export async function menu(version: string, commands: string[][]) {
     stdin.setRawMode(true);
     stdin.resume();
     if (ansi) stdout.write("\x1b[?1049h\x1b[?25l");
-    void update("status").catch(fail);
+    void (directConfig ? openCustomization() : update("status")).catch(fail);
     await done;
   } finally {
     closed = true;

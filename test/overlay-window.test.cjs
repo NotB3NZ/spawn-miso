@@ -4,8 +4,9 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
+const { defaults } = require("../dist/preferences.js");
 
-function overlayFixture() {
+function overlayFixture(size = defaults().size) {
   const screen = new EventEmitter();
   const ipcMain = new EventEmitter();
   const area = { x: -100, y: 34, width: 1280, height: 860 };
@@ -35,7 +36,7 @@ function overlayFixture() {
     getURL: () => page.href,
     send: (channel, data) => messages.push({ channel, data }),
   });
-  let bounds = { ...context.overlayBounds() };
+  let bounds = { ...context.overlayBounds(false, size) };
   const window = Object.assign(new EventEmitter(), {
     webContents: contents,
     isDestroyed: () => false,
@@ -49,7 +50,7 @@ function overlayFixture() {
     },
     setIgnoreMouseEvents: value => ignored.push(value),
   });
-  context.configureOverlay(window, page);
+  context.configureOverlay(window, page, size);
   const interaction = (hit, capture, airborne) =>
     ipcMain.emit("miso-interactive", { sender: contents, senderFrame: contents.mainFrame }, hit, capture, airborne);
   const tick = ms => {
@@ -58,6 +59,23 @@ function overlayFixture() {
   };
   return { area, cursor, screen, contents, window, ipcMain, messages, changes, ignored, interaction, tick };
 }
+
+test("the strip returns to the configured height and stays inside the work area", () => {
+  for (const size of [54, 216]) {
+    const { area, screen, contents, window, interaction } = overlayFixture(size);
+    contents.emit("did-finish-load");
+    assert.equal(window.getBounds().height, size);
+    assert.equal(window.getBounds().y, area.y + area.height - size);
+    interaction(true, true, true);
+    assert.deepEqual(window.getBounds(), area);
+    interaction(false, false, false);
+    assert.equal(window.getBounds().height, size);
+    area.height = 40;
+    screen.emit("display-metrics-changed");
+    assert.deepEqual(window.getBounds(), area);
+    window.emit("closed");
+  }
+});
 
 test("the overlay reports each bounds change once, including scale changes with the same work area", () => {
   const { area, screen, contents, window, messages, changes, interaction } = overlayFixture();

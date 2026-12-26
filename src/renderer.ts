@@ -1,4 +1,5 @@
-declare function loadSpriteMetadata(): Promise<SpriteMetadata & { interactions: unknown }>;
+type OverlayMetadata = SpriteMetadata & { interactions: unknown; preferences: import("./preferences").Preferences };
+declare function loadSpriteMetadata(): Promise<OverlayMetadata>;
 declare function reportMisoPaint(success: boolean): void;
 interface Viewport extends SpritePoint {
   width: number;
@@ -34,7 +35,7 @@ function validAnimation(animation: SpriteAnimation): boolean {
 }
 
 async function loadAtlas() {
-  let metadata: SpriteMetadata & { interactions: unknown };
+  let metadata: OverlayMetadata;
   try {
     metadata = await loadSpriteMetadata();
   } catch {
@@ -238,7 +239,8 @@ async function animateMiso() {
   const clocks = Object.fromEntries(animationNames.map(name =>
     [name, createFrameClock(atlas.animations[name])]
   )) as Record<AnimationName, FrameClock>;
-  const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - canvas.clientWidth) / 2, masks);
+  const { preferences } = atlas;
+  const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - preferences.size) / 2, masks, preferences);
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
@@ -249,7 +251,7 @@ async function animateMiso() {
 
   function updateRouting(hit: boolean) {
     const capture = pointerId !== null;
-    const acceptsInput = capture || (!buttons && hit);
+    const acceptsInput = capture || (behavior.acceptsClicks && !buttons && hit);
     if (isOverlay && (acceptsInput !== interactive || capture !== capturing || behavior.airborne !== expanded)) {
       interactive = acceptsInput;
       capturing = capture;
@@ -328,10 +330,10 @@ async function animateMiso() {
       updateHit();
       return;
     }
-    canvas.style.width = "";
     const area = viewport();
-    size = Math.min(canvas.clientWidth, area.width, area.height);
-    if (size < canvas.clientWidth) canvas.style.width = `${size}px`;
+    const availableHeight = isOverlay ? area.height : area.height * 0.72 * canvas.height / atlas.floorY;
+    size = Math.min(preferences.size, area.width, availableHeight);
+    canvas.style.width = `${size}px`;
     const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
     const left = canWalk ? edgePadding : available / 2;
