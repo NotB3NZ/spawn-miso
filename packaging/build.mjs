@@ -43,7 +43,7 @@ async function build({ platform, arch }) {
     const [folder] = await packager({
       dir, platform, arch, electronVersion,
       name: productName, executableName: productName, appVersion: version, appBundleId: appId,
-      out: output, overwrite: true, prune: false, asar: false,
+      out: output, tmpdir: work, overwrite: true, prune: false, asar: false,
       download: { checksums: require("electron/checksums.json") },
       extraResource: [runtime],
       icon: join(import.meta.dirname, mac ? "miso.icns" : "miso.ico"),
@@ -68,6 +68,9 @@ async function build({ platform, arch }) {
     const launcher = mac ? "spawn-miso" : "spawn-miso.cmd";
     await copyFile(join(import.meta.dirname, launcher), join(folder, launcher));
     if (mac) await chmod(join(folder, launcher), 0o755);
+    for (const script of mac ? ["install.sh"] : ["install.ps1", "manager.cmd"]) {
+      await copyFile(join(root, "install", script), join(folder, script));
+    }
     const resources = join(folder, mac ? `${productName}.app/Contents/Resources` : "resources");
     for (const file of ["miso-original-sprites.png", "miso-original-sprites.json", "miso-interactions.json"]) {
       const source = await readFile(join(root, "assets", file));

@@ -2,8 +2,11 @@ import { emitKeypressEvents, type Key } from "node:readline";
 import { manage, type Action } from "./lifecycle";
 import { readPreferences } from "../config";
 import { Customize } from "./customize";
+import { installed, installationRequired, requestMaintenance } from "./maintenance";
 
-const items = ["Summon Miso", "Dismiss Miso", "Customize Miso", "View Commands", "About Miso", "Exit"];
+const items = ["Summon Miso", "Dismiss Miso", "Customize Miso", "View Commands", "About Miso",
+  "Check for updates", "Uninstall Miso", "Exit"];
+const removal = ["Cancel", "Uninstall and keep preferences", "Uninstall and remove preferences"];
 const cat = [
   "  /\\___/\\   ",
   " (  o o  )  ",
@@ -42,6 +45,7 @@ export async function menu(version: string, commands: string[][], directConfig =
   let selected = 0;
   let detail = false;
   let customize: Customize | undefined;
+  let confirmation: number | undefined;
   let status = "Checking Miso...";
   let busy = false;
   let closed = false;
@@ -58,7 +62,13 @@ export async function menu(version: string, commands: string[][], directConfig =
       lines.push(title, ...wrap(subtitle, width));
     }
     lines.push("");
-    if (customize) {
+    if (confirmation !== undefined) {
+      lines.push(style(amber, "Uninstall Miso?"), "");
+      removal.forEach((text, index) => {
+        lines.push(index === confirmation ? style(orange, marker + text) : "  " + text);
+      });
+      lines.push("", style("2", "Up/Down Move   Enter Confirm   Esc Cancel"));
+    } else if (customize) {
       lines.push(...customize.draw({
         width, marker, wrap,
         highlight: text => style(orange, text),
@@ -69,7 +79,7 @@ export async function menu(version: string, commands: string[][], directConfig =
       lines.push(style(amber, items[selected]), "");
       if (selected === 3) {
         for (const [name, description] of commands) {
-          const padding = width >= 76 ? 37 : name.length + 2;
+          const padding = width >= 76 ? 42 : name.length + 2;
           if (width >= padding + description.length) {
             lines.push(style(amber, name.padEnd(padding)) + description);
           } else {
@@ -130,6 +140,19 @@ export async function menu(version: string, commands: string[][], directConfig =
   function keypress(input: string, key: Key) {
     if (key.ctrl && key.name === "c") return finish();
     if (busy) return;
+    if (confirmation !== undefined) {
+      if (key.name === "escape") confirmation = undefined;
+      else if (key.name === "up" || key.name === "down") {
+        confirmation = (confirmation + (key.name === "up" ? -1 : 1) + removal.length) % removal.length;
+      } else if (key.name === "return") {
+        if (confirmation !== 0) {
+          requestMaintenance(confirmation === 1 ? "uninstall" : "purge");
+          return finish();
+        }
+        confirmation = undefined;
+      }
+      return render();
+    }
     if (customize) {
       const result = customize.handle(input, key);
       if (result === true) {
@@ -154,10 +177,16 @@ export async function menu(version: string, commands: string[][], directConfig =
     if (key.name === "up") selected = (selected + items.length - 1) % items.length;
     else if (key.name === "down") selected = (selected + 1) % items.length;
     else if (key.name === "return") {
-      if (selected === 5) return finish();
+      if (items[selected] === "Exit") return finish();
       if (selected < 2) return void update(selected === 0 ? "start" : "stop").catch(fail);
       if (selected === 2) return void openCustomization().catch(fail);
-      detail = true;
+      if (items[selected] === "Check for updates" || items[selected] === "Uninstall Miso") {
+        if (!installed) status = installationRequired;
+        else if (items[selected] === "Check for updates") {
+          requestMaintenance("update");
+          return finish();
+        } else confirmation = 0;
+      } else detail = true;
     } else return;
     render();
   }

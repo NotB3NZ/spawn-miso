@@ -2,6 +2,10 @@
   "name": "miso-spawn",
   "productName": "Miso Spawn",
   "appId": "com.misospawn.desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NotB3NZ/miso-spawn.git"
+  },
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.js",
@@ -16,7 +20,8 @@
     "dev:preview": "npm run dev -- --preview",
     "package": "npm run build && node packaging/build.mjs",
     "package:mac": "npm run build && node packaging/build.mjs mac",
-    "package:win": "npm run build && node packaging/build.mjs win"
+    "package:win": "npm run build && node packaging/build.mjs win",
+    "release:prepare": "node packaging/prepare-release.mjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
