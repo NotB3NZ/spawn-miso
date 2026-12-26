@@ -65,8 +65,13 @@ async function animateMiso() {
   let previousTime: number | undefined;
   function updateCursor(point: SpritePoint | null) {
     cursor = point;
-    // Input can arrive between paints. Start the new state at the event, not the last frame.
-    if (pose && updateHit()) previousTime = performance.now();
+    if (!pose) return;
+    // Resolve any hover or cycle boundary crossed since the last paint before handling departure.
+    const now = performance.now();
+    if (!inspection && (behavior.state === "investigating" || behavior.state === "licking")) {
+      advanceTo(now);
+    }
+    if (updateHit()) previousTime = now;
   }
 
   if (isOverlay) onOverlayCursor(updateCursor);
@@ -187,19 +192,23 @@ async function animateMiso() {
     });
   }
 
-  function animate(now: number) {
+  function advanceTo(now: number) {
     const delta = Math.max(0, now - (previousTime ?? now));
     previousTime = Math.max(now, previousTime ?? now);
     const previousCooldown = behavior.cooldown;
     const previousState = behavior.state;
+    const previousCycles = behavior.lickCycles;
+    const previousPlaying = inspection?.playing;
     if (inspection) inspection.advance(delta);
     else behavior.advance(delta);
     const timersChanged = previousCooldown !== behavior.cooldown || previousState !== behavior.state ||
+      previousCycles !== behavior.lickCycles || previousPlaying !== inspection?.playing ||
       (!inspection && behavior.state === "investigating");
-    if (paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown)) {
-      updateHit();
-    }
+    return paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown);
+  }
 
+  function animate(now: number) {
+    if (advanceTo(now)) updateHit();
     requestAnimationFrame(animate);
   }
   requestAnimationFrame(animate);

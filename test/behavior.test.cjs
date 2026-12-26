@@ -363,22 +363,24 @@ test("repeated cycles, departure, cooldown and walking distance agree at 30–14
     const cursor = inFront(b);
     observe(b, cursor);
     let last = 0;
-    const frames = new Set();
     for (let i = 1; i <= hz * 6; i++) {
       const now = i * 1000 / hz;
       b.advance(now - last);
       observe(b, now < 2000 ? cursor : null);
       if (now >= 400 && now < 2665) {
+        const cycleTime = (now - 400) % 755;
         assert.equal(b.state, "licking");
         assert.equal(b.lickCycles, Math.floor((now - 400) / 755));
+        assert.equal(b.frameIndex, clocks.lick.indexAt(cycleTime));
         assert.ok(Math.abs(b.x - 107) < 1e-7);
         assert.equal(b.cooldown, 0);
-        frames.add(b.frameIndex);
+      } else if (now >= 2665) {
+        assert.equal(b.state, now < 3865 ? "postLickIdle" : "walking");
+        assert.ok(Math.abs(b.cooldown - Math.max(0, 5165 - now)) < 1e-7);
       }
       last = now;
     }
     assert.equal(b.lickCycles, 3);
-    assert.deepEqual([...frames], [0, 1, 2, 3, 4, 5]);
     assert.equal(b.state, "walking");
     assert.equal(b.cooldown, 0);
     assert.ok(Math.abs(b.x - (107 + (6000 - 3865) * 0.064)) < 1e-6);

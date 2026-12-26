@@ -8,6 +8,7 @@ const behaviorConfig = {
   maxAdjustmentPx: 24,
   adjustmentDelayMs: 120,
 };
+const timeEpsilonMs = 1e-7;
 
 const behaviorAnimations = {
   walking: "walk",
@@ -62,7 +63,7 @@ class MisoBehavior {
   private right = 0;
   private encounter: Encounter | null = null;
   private lickOffset: SpritePoint | null = null;
-  private turnAfterLick = false;
+  private pendingTurn = false;
   private blocked = false;
   private readonly bounds;
   private readonly referenceSize;
@@ -125,9 +126,10 @@ class MisoBehavior {
       return;
     }
     // An investigation can back away from the edge during a turn pause.
-    if (this.x === this.destination || (this.state === "postLickIdle" && this.turnAfterLick)) {
+    if (this.x === this.destination || this.pendingTurn) {
       this.direction *= -1;
     }
+    this.pendingTurn = false;
     this.transition("walking");
   }
 
@@ -184,7 +186,7 @@ class MisoBehavior {
     const aim = lickAim(pose, result);
     if (!aim) return false;
 
-    this.turnAfterLick = this.x === this.destination;
+    this.pendingTurn = this.x === this.destination;
     this.encounter = {
       cursor: result.screen,
       startX: this.x,
@@ -220,7 +222,7 @@ class MisoBehavior {
       case "postLickIdle":
         this.resumePacing();
         break;
-      case "investigating":
+      case "investigating": {
         const { targetX, verticalError } = this.encounter!.aim;
         this.lickOffset = {
           x: targetX - this.x,
@@ -228,15 +230,11 @@ class MisoBehavior {
         };
         this.encounter = null;
         this.lickCycles = 0;
-        this.finishingLick = false;
         this.transition("licking");
         break;
+      }
       case "licking":
         this.lickCycles++;
-        if (!this.finishingLick) {
-          this.transition("licking");
-          break;
-        }
         this.lickOffset = null;
         this.finishingLick = false;
         this.cooldown = behaviorConfig.cooldownMs;
@@ -248,6 +246,15 @@ class MisoBehavior {
   advance(delta: number) {
     // Carry unused time across boundaries so frame cadence cannot extend a pause or cooldown.
     while (delta > 0) {
+      if (this.state === "licking" && !this.finishingLick) {
+        // Keep the non-looping frame clock on the current cycle, even after a long paint gap.
+        const duration = this.clocks.lick.duration;
+        const total = this.elapsed + delta;
+        const completed = Math.floor((total + timeEpsilonMs) / duration);
+        this.lickCycles += completed;
+        this.elapsed = Math.max(0, total - completed * duration);
+        return;
+      }
       const remaining = this.remainingTime();
       const step = Math.min(delta, remaining);
       this.elapsed += step;
@@ -264,7 +271,7 @@ class MisoBehavior {
         this.x = startX + (target - startX) * t * t * (3 - 2 * t);
       }
       delta -= step;
-      if (remaining - step > 1e-7) break;
+      if (remaining - step > timeEpsilonMs) break;
       this.finishState();
     }
   }
