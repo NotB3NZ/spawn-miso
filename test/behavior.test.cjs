@@ -7,7 +7,7 @@ const atlas = require("../assets/miso-original-sprites.json");
 const interactions = require("../assets/miso-interactions.json");
 
 const browser = vm.createContext({});
-for (const script of ["hit-test", "anatomy", "inspection", "stroke", "behavior"]) {
+for (const script of ["hit-test", "anatomy", "inspection", "stroke", "grab", "behavior"]) {
   vm.runInContext(readFileSync(join(__dirname, "../dist", script + ".js"), "utf8"), browser);
 }
 const MisoBehavior = vm.runInContext("MisoBehavior", browser);

@@ -19,6 +19,9 @@ const behaviorAnimations = {
   postLickIdle: "idle",
   petting: "petted",
   postPetIdle: "idle",
+  held: "held",
+  falling: "held",
+  postLandingIdle: "idle",
 } as const;
 
 type BehaviorState = keyof typeof behaviorAnimations;
@@ -59,6 +62,13 @@ class MisoBehavior {
   state: BehaviorState = "idle";
   elapsed = 0;
   cooldown = 0;
+  y = 0;
+  velocity = 0;
+  floorTop = 0;
+  grab: Grab | null = null;
+  private origin: SpritePoint = { x: 0, y: 0 };
+  private size = 108;
+  private heldBottom = 0;
   lickCycles = 0;
   finishingLick = false;
   readonly stroke = new StrokeTracker();
@@ -93,7 +103,7 @@ class MisoBehavior {
   }
 
   get eligible() {
-    return !!this.bounds && !this.blocked && this.cooldown === 0 &&
+    return !this.grab && !!this.bounds && !this.blocked && this.cooldown === 0 &&
       (this.state === "idle" || this.state === "walking");
   }
 
@@ -102,9 +112,17 @@ class MisoBehavior {
   }
 
   get canPet() {
-    return !!this.interactions && !this.finishingPet &&
+    return !this.grab && !!this.interactions && !this.finishingPet &&
       (this.state === "walking" || this.state === "idle" ||
        this.state === "investigating" || this.state === "petting");
+  }
+
+  get pendingGrab() {
+    return !!this.grab && this.state !== "held";
+  }
+
+  get airborne() {
+    return this.state === "held" || this.state === "falling";
   }
 
   private clamp(x: number) {
@@ -121,6 +139,68 @@ class MisoBehavior {
     if (this.state === "walking" && (left === right || this.x === this.destination)) {
       this.transition("idle");
     }
+  }
+
+  setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop) {
+    // A window resize changes local coordinates. Keep a fall at the same height above the floor.
+    const lift = this.floorTop - this.y;
+    this.origin = origin;
+    this.size = size;
+    this.floorTop = floorTop;
+    this.heldBottom = heldBottom;
+    this.y = Math.max(0, floorTop - lift);
+    if (this.state === "held") this.placeHeld();
+    if (this.state === "falling" && this.y === floorTop) this.land();
+  }
+
+  beginGrab(pose: SpritePose, result: AnatomyResult) {
+    if (this.grab || this.state === "falling" || !result.hit || !result.screen || !result.sprite) return false;
+    this.stroke.reset();
+    if (this.encounter) {
+      this.transition(this.encounter.resume, this.encounter.resumeElapsed);
+      this.encounter = null;
+      this.blocked = !this.separated(pose, result.sprite);
+    }
+    this.grab = { start: result.screen, cursor: result.screen, contact: result.sprite, distance: 0, pose };
+    return true;
+  }
+
+  moveGrab(cursor: SpritePoint) {
+    const grab = this.grab;
+    if (!grab) return;
+    grab.cursor = cursor;
+    grab.distance = Math.hypot(cursor.x - grab.start.x, cursor.y - grab.start.y);
+    if (this.state !== "held") {
+      if (grab.distance < grabConfig.thresholdPx) return;
+      if (this.state === "licking") this.cooldown = behaviorConfig.cooldownMs;
+      this.lickOffset = this.petContact = null;
+      this.finishingLick = this.finishingPet = false;
+      this.pendingTurn = false;
+      this.transition("held");
+    }
+    this.placeHeld();
+  }
+
+  private placeHeld() {
+    const grab = this.grab!;
+    const anchor = this.interactions?.animations.held[this.frameIndex]?.grab;
+    const offset = grabOffset(grab, anchor, this.size, this.elapsed);
+    this.x = this.clamp(grab.cursor.x - this.origin.x - offset.x);
+    this.y = Math.max(0, Math.min(this.heldBottom, grab.cursor.y - this.origin.y - offset.y));
+  }
+
+  releaseGrab() {
+    this.grab = null;
+    if (this.state !== "held") return;
+    this.velocity = 0;
+    if (this.y >= this.floorTop) this.land();
+    else this.transition("falling", this.elapsed);
+  }
+
+  private land() {
+    this.y = this.floorTop;
+    this.velocity = 0;
+    this.transition("postLandingIdle");
   }
 
   private get destination() {
@@ -206,6 +286,7 @@ class MisoBehavior {
 
   // Called for cursor events and pose changes. Return true when the displayed pose must change.
   observe(pose: SpritePose, result: AnatomyResult, buttons = 0) {
+    if (this.grab || this.airborne) return false;
     if (this.canPet && this.observeStroke(pose, result, buttons)) return true;
     if (this.state === "petting") return false;
     if (this.encounter) {
@@ -229,7 +310,7 @@ class MisoBehavior {
     }
     if (this.blocked && this.separated(pose, result.sprite)) this.blocked = false;
     if (this.state !== "idle" && this.state !== "walking") return false;
-    if (!this.eligible || !result.noseProximity || !result.screen) return false;
+    if (buttons || !this.eligible || !result.noseProximity || !result.screen) return false;
     const aim = lickAim(pose, result);
     if (!aim) return false;
 
@@ -258,6 +339,9 @@ class MisoBehavior {
       case "postLickIdle": return behaviorConfig.postLickIdleMs - this.elapsed;
       case "petting": return this.clocks.petted.duration - this.elapsed;
       case "postPetIdle": return behaviorConfig.postPetIdleMs - this.elapsed;
+      case "held": return Infinity;
+      case "falling": return fallTimeMs(this.floorTop - this.y, this.velocity);
+      case "postLandingIdle": return grabConfig.landingIdleMs - this.elapsed;
     }
   }
 
@@ -270,6 +354,7 @@ class MisoBehavior {
       case "idle":
       case "postLickIdle":
       case "postPetIdle":
+      case "postLandingIdle":
         this.resumePacing();
         break;
       case "investigating": {
@@ -301,10 +386,17 @@ class MisoBehavior {
         this.stroke.reset();
         this.transition("postPetIdle");
         break;
+      case "falling":
+        this.land();
+        break;
     }
   }
 
   advance(delta: number) {
+    if (this.pendingGrab) {
+      this.cooldown = Math.max(0, this.cooldown - delta);
+      return;
+    }
     // Carry unused time across boundaries so frame cadence cannot extend a pause or cooldown.
     while (delta > 0) {
       if (this.state === "licking" && !this.finishingLick) {
@@ -325,7 +417,13 @@ class MisoBehavior {
         if (this.state === "petting") this.finishingPet = true;
         else this.stroke.reset();
       }
-      if (this.state === "walking") {
+      if (this.state === "held") {
+        this.placeHeld();
+      } else if (this.state === "falling") {
+        const fall = fallStep(this.velocity, step);
+        this.velocity = fall.speed;
+        this.y = Math.min(this.floorTop, this.y + fall.distance);
+      } else if (this.state === "walking") {
         this.x += this.direction * behaviorConfig.walkSpeedPxPerSecond * step / 1000;
       } else if (this.encounter) {
         // A short stationary look precedes a gentle lean. No movement on a quick pass.
