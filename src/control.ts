@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { configPath } from "./config";
 import { withLock } from "./lock";
@@ -18,7 +19,14 @@ function runtimeDirectory() {
 
 // Each overlay has its own endpoint. An old stop request cannot target its replacement.
 function address(directory: string, id: string) {
-  return windows ? `\\\\.\\pipe\\miso-spawn-${id}` : join(directory, id);
+  if (windows) return `\\\\.\\pipe\\miso-spawn-${id}`;
+  const path = join(directory, id);
+  // Darwin's sockaddr_un has room for 103 path bytes plus its terminator.
+  // Keep discovery beside config.json even when the socket needs a shorter path.
+  if (Buffer.byteLength(path) <= 103) return path;
+  const short = join(homedir(), ".miso-spawn-run");
+  checkDirectory(short);
+  return join(short, id);
 }
 
 function checkDirectory(directory: string) {
@@ -85,13 +93,16 @@ export async function serve(quit: () => void) {
 async function listen(directory: string, quit: () => void) {
   const record = join(directory, "instance");
   const previous = session(directory);
+  const id = randomBytes(16).toString("base64url");
+  if (!windows && Buffer.byteLength(join(directory, id)) > 103) {
+    mkdirSync(join(homedir(), ".miso-spawn-run"), { mode: 0o700, recursive: true });
+  }
   if (previous && await request() !== "away") return;
   if (previous && !windows) {
     const path = address(directory, previous);
     if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   }
 
-  const id = randomBytes(16).toString("base64url");
   let state: Status = "starting";
   let markReady!: (reload?: Reload) => void;
   const ready = new Promise<Reload | undefined>(resolve => { markReady = resolve; });

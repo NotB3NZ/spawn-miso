@@ -182,6 +182,7 @@ cleanup() {
         mv "$current" "$work/failed"
       fi
       mv "$backup" "$current"
+      if [ -f "$work/old-manager" ]; then mv "$work/old-manager" "$manager"; fi
     fi
     if [ "$fresh" = 1 ] && owned_root; then
       rm -f "$root/owner" "$manager"
@@ -210,18 +211,22 @@ if exists "$root"; then
   fi
   check_package "$current"
   ! exists "$backup" || fail "An interrupted update left $backup. Check the installation before retrying."
+  [ ! -L "$manager" ] && cmp -s "$current/install.sh" "$manager" || fail "The installed manager has been changed."
   existing=$("$current/spawn-miso" --version)
   valid_version "$existing" || fail "Invalid installed version."
 fi
-if exists "$link" && ! owned_link; then fail "Another command already uses $link."; fi
+if exists "$link" && { [ -z "$existing" ] || ! owned_link; }; then fail "Another command already uses $link."; fi
 if [ "$action" = uninstall ] || [ "$action" = purge ]; then
   [ -n "$existing" ] && owned_link || fail "No managed installation found."
   stop_if_running
+  swapping=1
+  mv "$current" "$backup"
   remove_path
   rm "$link"
   if [ "$action" = purge ] && [ -f "$config" ]; then rm "$config"; fi
-  mv "$current" "$work/removed"
   rm "$manager" "$root/owner"
+  mv "$backup" "$work/removed"
+  swapping=0
   rmdir "$root" 2>/dev/null || :
   printf 'Miso Spawn uninstalled.\n'
   exit 0
@@ -243,6 +248,7 @@ if [ -n "$existing" ] && ! newer "$existing" "$version"; then
 else
   stage_package
   if [ -n "$existing" ]; then
+    cp -p "$manager" "$work/old-manager"
     stop_if_running
     swapping=1
     mv "$current" "$backup"
@@ -258,8 +264,8 @@ else
   register
   [ "$("$link" --version)" = "$version" ] || fail "The registered launcher did not verify."
   if [ "$was_running" = 1 ]; then "$current/spawn-miso" start; fi
-  swapping=0
   if [ -d "$backup" ]; then mv "$backup" "$work/old"; fi
+  swapping=0
   printf 'Installed Miso Spawn %s at %s.\n' "$version" "$root"
 fi
 case ":$PATH:" in *":$bin:"*) ;; *) printf 'Open a new terminal or run export PATH="$HOME/.local/bin:$PATH" before using spawn-miso.\n' ;; esac

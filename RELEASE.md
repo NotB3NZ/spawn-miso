@@ -1,0 +1,57 @@
+# Preparing a Miso Spawn release
+
+The repository remote is [NotB3NZ/miso-spawn](https://github.com/NotB3NZ/miso-spawn). The current application version is `0.1.0` and the matching release tag is `v0.1.0`. Use a stable tag with the exact version from `package.json`. The installers query the [latest stable GitHub Release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release), reject drafts and prereleases, and download from the specific tag returned by the API.
+
+## Local build and review
+
+On a Mac with Node.js 24.24.0, run the following from a clean checkout. Use `npm run package:win` on a Windows x64 build host.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run package
+npm run release:prepare -- v0.1.0
+cd release
+shasum -a 256 -c SHA256SUMS
+```
+
+The preparation step verifies the version and application identifier inside every ZIP. It produces a checksum manifest for the three archives and copies the two installers. The local `latest.json` file is a test fixture. The release assets for approval are:
+
+- `miso-spawn-0.1.0-darwin-arm64.zip`
+- `miso-spawn-0.1.0-darwin-x64.zip`
+- `miso-spawn-0.1.0-win32-x64.zip`
+- `SHA256SUMS`, `install.sh`, and `install.ps1`
+
+For local tests, point `MISO_RELEASE_DIR` at an absolute directory containing the archives, `SHA256SUMS`, and `latest.json`. On macOS, set `MISO_TEST_HOME` to a fresh absolute test directory to isolate the installation, shell files and preferences. Keep both variables set during the test. For example, from the repository root:
+
+```sh
+export MISO_RELEASE_DIR="$PWD/release"
+export MISO_TEST_HOME="$(mktemp -d)"
+/bin/sh install/install.sh
+"$MISO_TEST_HOME/.local/bin/spawn-miso" --version
+"$MISO_TEST_HOME/.local/bin/spawn-miso" uninstall --yes
+```
+
+Use a disposable Windows user profile for native Windows validation. Check both PowerShell and Command Prompt, user PATH preservation, shutdown during an update, failed downloads, rollback, reinstall, and removal with and without preferences.
+
+The [manual GitHub Actions workflow](.github/workflows/prepare-release.yml) builds on macOS and Windows, runs checks, and assembles a review artifact. It uses read-only repository permissions. Publication requires a separate, explicitly authorized action.
+
+## Signing before public distribution
+
+The current Mac builds use ad-hoc signatures without hardened runtime or notarization. The Windows application is unsigned. These are local test artifacts. Public distribution requires a trusted signing process, native Windows verification, and a final check of downloaded packages on clean machines.
+
+**macOS.** On an authorized signing machine, set `MISO_MAC_SIGNING_IDENTITY` to the Developer ID Application identity and rebuild both architectures with `npm run package:mac`. This enables hardened runtime signing. Verify each app with `codesign --verify --deep --strict --verbose=2`. Using an approved Keychain profile, submit a ZIP of each signed app with `xcrun notarytool submit APP.zip --keychain-profile PROFILE --wait`. After acceptance, run `xcrun stapler staple APP.app`, `xcrun stapler validate APP.app`, and `spctl --assess --type execute --verbose APP.app`. Recreate each distribution ZIP from the complete package folder using `ditto -c -k --keepParent FOLDER ARCHIVE.zip`. [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [Electron signing](https://www.electronjs.org/docs/latest/tutorial/code-signing)
+
+**Windows.** Use an authorized Authenticode signing identity and a trusted RFC 3161 timestamp service. Sign `Miso Spawn.exe` and `install.ps1` with SHA-256 and verify with `signtool verify /pa /v`. For example, with the approved certificate thumbprint and timestamp URL supplied by the signing environment:
+
+```powershell
+signtool sign /sha1 $env:MISO_CERT_THUMBPRINT /fd SHA256 /tr $env:MISO_TIMESTAMP_URL /td SHA256 'release\Miso Spawn-win32-x64\Miso Spawn.exe'
+signtool verify /pa /v 'release\Miso Spawn-win32-x64\Miso Spawn.exe'
+```
+
+Include the signed PowerShell script in the Windows package and as the standalone release asset. Recreate the Windows ZIP with `tar --format=zip -cf release/miso-spawn-0.1.0-win32-x64.zip -C release "Miso Spawn-win32-x64"`. [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+
+After all signing and archive changes, rerun `npm run release:prepare -- v0.1.0` and verify the checksums. The preparation command copies the installer scripts from `install/`, so ensure the reviewed signed PowerShell script is the one copied into the release. Verify signatures and checksums on the final assets. Checksums detect damaged or mismatched downloads. Publisher identity depends on the signatures and a trusted publication channel.
+
+After explicit approval, use the matching tag and release commit in GitHub Releases. Review all six assets before publishing a stable release. Keep the local test fixture and unsigned drafts out of the published release.

@@ -19,7 +19,11 @@ for (const target of ["darwin-arm64", "darwin-x64", "win32-x64"]) {
   const archive = join(output, file);
   const resources = target.startsWith("darwin") ? `${productName}.app/Contents/Resources` : "resources";
   const path = `${productName}-${target}/${resources}/app/package.json`;
-  const bundled = JSON.parse(execFileSync("tar", ["-xOf", archive, path], { encoding: "utf8" }));
+  // Linux runners use GNU tar, which does not read ZIP archives.
+  const metadata = process.platform === "linux"
+    ? execFileSync("unzip", ["-p", archive, path], { encoding: "utf8" })
+    : execFileSync("tar", ["-xOf", archive, path], { encoding: "utf8" });
+  const bundled = JSON.parse(metadata);
   if (bundled.version !== version || bundled.appId !== appId || bundled.productName !== productName) {
     throw new Error(`Wrong application metadata in ${file}.`);
   }

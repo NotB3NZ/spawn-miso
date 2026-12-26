@@ -201,6 +201,12 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
             }
             Assert-OwnedPackage $current
             if (Test-Path -LiteralPath $previous) { throw "An interrupted update left $previous. Check the installation before retrying." }
+            foreach ($entry in @(@{file=$launcher; source='manager.cmd'}, @{file=$manager; source='install.ps1'})) {
+                if ((Get-FileHash -LiteralPath $entry.file).Hash -ne
+                    (Get-FileHash -LiteralPath (Join-Path $current $entry.source)).Hash) {
+                    throw "An installed management file has changed: $($entry.file)."
+                }
+            }
             $existing = Invoke-Launcher $current '--version'
             if ($existing -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installed version.' }
         } elseif ($Action -ne 'Install') { throw 'No managed installation was found.' }
@@ -232,17 +238,13 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
             $swapping = $true
         }
         if ($Action -in 'Uninstall','Purge') {
-            if ((Get-FileHash -LiteralPath $launcher).Hash -ne
-                (Get-FileHash -LiteralPath (Join-Path $previous 'manager.cmd')).Hash) {
-                throw 'The registered launcher has been changed. Refusing to remove it.'
-            }
-            if ($Action -eq 'Purge') { [IO.File]::Delete($Preferences) }
             Remove-CommandPath
             [IO.File]::Delete($launcher)
             [IO.File]::Delete($manager)
             [IO.File]::Delete($owner)
-            $swapping = $false
             Move-Package $previous (Join-Path $stage 'removed')
+            $swapping = $false
+            if ($Action -eq 'Purge') { [IO.File]::Delete($Preferences) }
             foreach ($folder in $bin,$root) {
                 if (@(Get-ChildItem -LiteralPath $folder -Force).Count -eq 0) { [IO.Directory]::Delete($folder) }
             }
@@ -260,6 +262,9 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
         if ((Invoke-Launcher $bin '--version') -ne $version) { throw 'The registered launcher failed verification.' }
         if ($running) { Invoke-Launcher $current 'start' | Out-Null }
         if ($fresh) { Add-CommandPath }
+        if ($swapping) {
+            [IO.File]::Copy((Join-Path $current 'manager.cmd'), $launcher, $true)
+        }
         [IO.File]::Copy((Join-Path $current 'install.ps1'), $manager, $true)
         if ($swapping) { Move-Package $previous (Join-Path $stage 'old') }
         $swapping = $false
@@ -271,6 +276,9 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
                 Move-Package $current (Join-Path $stage 'failed')
             }
             Move-Package $previous $current
+            [IO.File]::Copy((Join-Path $current 'manager.cmd'), $launcher, $true)
+            [IO.File]::Copy((Join-Path $current 'install.ps1'), $manager, $true)
+            [IO.File]::WriteAllText($owner, $id)
         }
         if ($fresh) {
             Remove-CommandPath

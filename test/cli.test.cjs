@@ -45,6 +45,19 @@ test("unknown commands and extra arguments fail with usage guidance", () => {
   }
 });
 
+test("maintenance commands are explicit and cannot remove a development checkout", () => {
+  assert.equal(parse(["update"], true), "update");
+  assert.equal(parse(["uninstall"], true), "uninstall");
+  assert.equal(parse(["uninstall", "--yes", "--remove-preferences"], false), "uninstall");
+  assert.throws(() => parse(["uninstall", "--yes", "--yes"], false), /Usage/);
+  assert.throws(() => parse(["uninstall", "--force"], false), /Usage/);
+  for (const args of [["update"], ["uninstall", "--yes", "--remove-preferences"]]) {
+    const result = cli(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /installed spawn-miso/);
+  }
+});
+
 test("the executable explains how to restore a missing build", () => {
   const copy = join(temp, "spawn-miso.cjs");
   copyFileSync(bin, copy);

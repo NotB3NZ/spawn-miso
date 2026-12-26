@@ -2,6 +2,48 @@
 
 Miso is an orange American Shorthair mix, recreated as an interactive pixel-art desktop companion.
 
+## Installation
+
+The packages support macOS 13 or later on Apple Silicon and Intel, and Windows 10 or 11 on x64. The terminal launcher includes its own Node.js runtime and the desktop app includes Electron. No source checkout or administrator account is needed.
+
+**Future release commands.** These commands require a published stable GitHub Release with the installer scripts, archives, and checksums. The local packages are for testing. Review the [signing and release notes](RELEASE.md) before distribution.
+
+**macOS**
+
+```sh
+(file=$(mktemp) && trap 'rm -f "$file"' EXIT && curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/NotB3NZ/miso-spawn/releases/latest/download/install.sh -o "$file" && /bin/sh "$file")
+```
+
+**Windows PowerShell**
+
+```powershell
+& { $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/miso-spawn/releases/latest/download/install.ps1' -OutFile $file -ErrorAction Stop; & $file } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } }
+```
+
+Open a new terminal and run `spawn-miso --version`, then `spawn-miso`. On Windows the same command works in Command Prompt. A PowerShell policy that requires trusted scripts may block an unsigned installer. Use an appropriately signed release and follow your organization’s policy.
+
+| Platform | Application files | Registered command |
+| --- | --- | --- |
+| macOS | `~/.local/share/miso-spawn/current/Miso Spawn.app` | `~/.local/bin/spawn-miso` |
+| Windows | `%LOCALAPPDATA%\Programs\Miso Spawn\current\Miso Spawn.exe` | `%LOCALAPPDATA%\Programs\Miso Spawn\bin\spawn-miso.cmd` |
+
+The installer selects the latest stable `vMAJOR.MINOR.PATCH` release, checks the archive against `SHA256SUMS`, and stages it before switching versions. Repeating installation checks for an update. If a different `spawn-miso` command already exists, the installer stops and leaves it in place.
+
+## Update and uninstall
+
+Choose **Check for updates** or run `spawn-miso update`. This checks GitHub on demand. If a newer version passes validation, the launcher stops a running Miso, replaces the application, and restarts her. A failed update keeps the previous version. Saved preferences stay in the separate configuration directory.
+
+Choose **Uninstall Miso** or run `spawn-miso uninstall`. The menu defaults to **Cancel**. The direct command asks for confirmation and keeps preferences. Use `spawn-miso uninstall --remove-preferences` to also delete `config.json`. Backups and unrelated files are retained. For non-interactive use, explicitly add `--yes` to either uninstall command.
+
+The installed launcher waits for the terminal UI and CLI to exit before changing files. Update and uninstall are available through the installed command. When using an extracted package directly, use its launcher for the desktop and configuration commands.
+
+## Troubleshooting
+
+- If the command is unavailable, start a new terminal. On macOS, check that `~/.local/bin` is in PATH. On Windows, check the user PATH for the Miso Spawn `bin` folder. Use `command -v spawn-miso` or `Get-Command spawn-miso -All` to check for a conflicting command.
+- A missing asset or checksum mismatch stops installation before the existing application is replaced. Check the release tag and try again when all assets are available. Keep at least 768 MiB free for staging.
+- If a Windows update reports locked files, close other Miso terminals and windows that are using the application folder, then retry. Check `spawn-miso status` for the current state.
+- If an installer was interrupted, check that no installation, update, or removal is still running before removing the empty `.miso-install.lock` directory beside the installation root. Retry the installer to restore a missing `current` folder from `previous`. If both folders exist, keep both until you have checked which version runs.
+
 ## Local development
 
 Use Node.js 22.12 or newer and npm in the project directory. The development launcher uses the project's Electron installation.
@@ -49,6 +91,9 @@ spawn-miso --version
 | `spawn-miso config show` | Print the validated settings as JSON |
 | `spawn-miso config set <key> <value>` | Save one setting |
 | `spawn-miso config reset` | Restore all defaults immediately |
+| `spawn-miso update` | Check for a newer stable release and update the installed application |
+| `spawn-miso uninstall` | Remove the installation after confirmation and keep preferences |
+| `spawn-miso uninstall --remove-preferences` | Also remove the saved configuration |
 | `spawn-miso --help` | Print the command list |
 | `spawn-miso --version` | Print the application version |
 
@@ -56,7 +101,7 @@ Use ↑ and ↓ to move, Enter to select, Escape to return from a details screen
 
 The CLI starts a detached overlay. Closing the menu or terminal leaves Miso running. The foreground overlay from `npm run dev` shares the same control endpoint, so `spawn-miso stop` also dismisses it. Preview windows run separately.
 
-The controller keeps a private discovery record in the `run` directory beside `config.json`. Terminals can use different working directories and temporary directories. Each launch publishes a fresh Unix domain socket on macOS and Linux or a randomly named pipe on Windows. An exclusive startup lock serializes discovery and replacement of stale records. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code for lifecycle commands.
+The controller keeps a private discovery record in the `run` directory beside `config.json`. Terminals can use different working directories and temporary directories. Each launch publishes a fresh Unix domain socket on macOS and Linux or a randomly named pipe on Windows. For long Unix paths the socket uses `~/.miso-spawn-run` to stay within the OS path limit. An exclusive startup lock serializes discovery and replacement of stale records. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code for lifecycle commands.
 
 ## Customize Miso
 
