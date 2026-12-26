@@ -1,4 +1,5 @@
 declare function loadSpriteMetadata(): Promise<SpriteMetadata & { interactions: unknown }>;
+declare function reportMisoPaint(success: boolean): void;
 interface Viewport extends SpritePoint {
   width: number;
   height: number;
@@ -347,6 +348,7 @@ async function animateMiso() {
     updateHit();
   }
   resize();
+  if (isOverlay) reportMisoPaint(true);
   window.addEventListener("resize", resize);
 
   if (!isOverlay) {
@@ -398,6 +400,7 @@ async function animateMiso() {
 animateMiso().catch(error => {
   if (isOverlay) {
     console.error(error);
+    reportMisoPaint(false);
     return;
   }
   const message = document.createElement("p");

@@ -17,7 +17,10 @@ function overlayFixture() {
   let sample;
   const context = vm.createContext({
     exports: {}, process: { argv: [], platform: "win32" },
-    require: name => name === "electron" ? { app, screen, ipcMain, Menu: { setApplicationMenu() {} } } : require(name),
+    require: name => {
+      if (name === "electron") return { app, screen, ipcMain, Menu: { setApplicationMenu() {} } };
+      return name.startsWith(".") ? require(join(__dirname, "../dist", name)) : require(name);
+    },
     performance: { now: () => time },
     setInterval: callback => { sample = callback; return 1; },
     clearInterval: () => { sample = null; },

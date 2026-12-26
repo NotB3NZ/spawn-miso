@@ -35,6 +35,7 @@ async function overlay() {
     performance: { now: () => time },
     requestAnimationFrame: callback => { paint = callback; },
     loadSpriteMetadata: async () => ({ ...atlas, interactions }),
+    reportMisoPaint: success => assert.equal(success, true),
     onOverlayCursor: (cursor, cancel, bounds) => { sample = cursor; interrupt = cancel; onBounds = bounds; },
     setMisoInteractive: (hit, capture, airborne) => routes.push({ hit, capture, airborne }),
     Image: class {

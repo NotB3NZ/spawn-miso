@@ -3,6 +3,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, Point } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { serve } from "./control";
 
 const preview = process.argv.includes("--preview");
 const debugHit = !app.isPackaged && process.argv.includes("--debug-hit");
@@ -162,7 +163,14 @@ function configureOverlay(overlay: BrowserWindow, page: URL) {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Preview windows are independent. Foreground and CLI overlays share one owner.
+  if (!preview && !app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  const control = preview ? undefined : await serve(() => app.quit());
+  if (control) app.once("will-quit", control.close);
   const page = pathToFileURL(join(app.getAppPath(), "index.html"));
   page.searchParams.set("mode", preview ? "preview" : "overlay");
   if (debugHit) page.searchParams.set("debug-hit", "1");
@@ -205,13 +213,35 @@ app.whenReady().then(() => {
     return { ...atlas, interactions };
   });
   window.once("closed", () => ipcMain.removeHandler("load-sprite-metadata"));
-  if (!preview) configureOverlay(window, page);
+  if (control) {
+    configureOverlay(window, page);
+    let painted = false;
+    const checkReady = () => {
+      if (painted && window.isVisible()) control.ready();
+    };
+    const onPaint = (event: IpcMainEvent, success: unknown) => {
+      if (!isMisoFrame(event, window, page)) return;
+      if (success === false) {
+        app.quit();
+      } else if (success === true) {
+        painted = true;
+        checkReady();
+      }
+    };
+    ipcMain.on("miso-painted", onPaint);
+    window.once("show", checkReady);
+    window.once("closed", () => ipcMain.off("miso-painted", onPaint));
+    window.webContents.once("render-process-gone", () => app.quit());
+  }
   if (debugHit) {
     window.webContents.on("console-message", ({ message }) => {
       if (message.startsWith("[Miso click]")) console.info(message);
     });
   }
-  void window.loadURL(page.href);
+  await window.loadURL(page.href);
+}).catch(error => {
+  console.error("Could not start Miso:", error);
+  app.quit();
 });
 
 app.on("window-all-closed", () => app.quit());

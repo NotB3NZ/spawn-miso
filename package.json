@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.js",
+  "bin": {
+    "spawn-miso": "bin/spawn-miso.cjs"
+  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

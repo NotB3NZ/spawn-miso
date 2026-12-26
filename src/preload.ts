@@ -4,6 +4,10 @@ contextBridge.exposeInMainWorld("loadSpriteMetadata", () =>
   ipcRenderer.invoke("load-sprite-metadata")
 );
 
+contextBridge.exposeInMainWorld("reportMisoPaint", (success: boolean) => {
+  if (typeof success === "boolean") ipcRenderer.send("miso-painted", success);
+});
+
 contextBridge.exposeInMainWorld("onOverlayCursor", (callback: (point: SpritePoint | null) => void,
                                                   interrupted: () => void, boundsChanged: (bounds: Viewport) => void) => {
   ipcRenderer.on("overlay-cursor", (_event, point: SpritePoint | null) => callback(point));
