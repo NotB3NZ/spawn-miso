@@ -263,3 +263,30 @@ test("polled positions cannot manufacture strokes, but pointer movement still pe
   tick(200);
   assert.equal(canvas.style.transform, stopped);
 });
+
+test("native drag entry yields the overlay, even when the poll still reports an opaque pixel", async () => {
+  const { pointer, window, routes, sample, tick } = await overlay();
+  pointer("pointermove", 300, 64, 0);
+  assert.equal(routes.at(-1).hit, true);
+  window.dispatchEvent(new Event("dragenter"));
+  sample({ x: 100, y: 714 });
+  tick(500);
+  assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false });
+  const drop = new Event("drop", { cancelable: true });
+  window.dispatchEvent(drop);
+  assert.equal(drop.defaultPrevented, true);
+  pointer("pointermove", 300, 64, 0);
+  assert.equal(routes.at(-1).hit, true);
+});
+
+test("a fresh press cannot complete an old pending grab after a missed release", async () => {
+  const { pointer, canvas, routes, tick } = await overlay();
+  pointer("pointerdown", 300, 55);
+  tick(50);
+  pointer("pointerdown", 390, 55);
+  pointer("pointerup", 390, 55, 0);
+  tick(100);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.some(route => route.airborne), false);
+  assert.equal(canvas.style.transform, "translateX(246px) scaleX(1)");
+});

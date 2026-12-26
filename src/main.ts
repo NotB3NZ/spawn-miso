@@ -140,13 +140,14 @@ function configureOverlay(overlay: BrowserWindow, page: URL) {
     if (bounds.x !== current.x || bounds.y !== current.y ||
         bounds.width !== current.width || bounds.height !== current.height) {
       overlay.setBounds(bounds);
+      return true;
     }
+    return false;
   }
 
   function updateDisplayMetrics() {
-    updateBounds();
     // A scale change can leave the logical window rectangle unchanged.
-    refreshBounds(true);
+    if (!updateBounds()) refreshBounds(true);
   }
 
   screen.on("display-metrics-changed", updateDisplayMetrics);

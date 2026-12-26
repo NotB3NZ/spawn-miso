@@ -942,7 +942,8 @@ test("a resize during a fall keeps the remaining lift and velocity until the new
   b.releaseGrab();
   b.advance(200);
   const moved = { x: -40, y: 850 };
-  b.setSurface(moved, 108, 700);
+  b.setSurface(moved, 108, 700, 700, 6, 190);
+  assert.equal(b.x + moved.x, 250 + origin.x);
   assert.equal(b.y, 328);
   assert.equal(b.velocity, 280);
   b.setSurface(moved, 108, 150);
@@ -1271,4 +1272,87 @@ test("run position, turns, frame timing and resumption agree from 30 to 144 Hz",
       }
     }
   }
+});
+
+test("an external button interrupts a pending investigation and cannot sustain autonomous activity", () => {
+  const b = create();
+  const cursor = inFront(b);
+  observe(b, cursor);
+  b.advance(350);
+  observe(b, cursor, 108, 1);
+  assert.equal(b.state, "idle");
+  assert.equal(b.hoverMs, 0);
+  b.advance(200);
+  assert.equal(b.cooldown, 0);
+  observe(b, null);
+  const next = inFront(b);
+  observe(b, next);
+  b.advance(400);
+  observe(b, next, 108, 1);
+  assert.equal(b.finishingLick, true);
+  b.advance(755);
+  assert.equal(b.state, "postLickIdle");
+  assert.equal(b.cooldown, 2500);
+});
+
+test("licking, petting, pickup, landing and running hand off without losing the remaining cooldown", () => {
+  const b = create(300, 6, 1600);
+  b.setSurface(origin, 108, 800);
+  const cursor = inFront(b);
+  observe(b, cursor);
+  b.advance(400 + 755 * 20);
+  assert.equal(b.lickCycles, 20);
+  observe(b, null);
+  b.advance(755 + 1200);
+  assert.equal(b.state, "walking");
+  assert.equal(b.cooldown, 1300);
+  startPetting(b);
+  assert.equal(b.cooldown, 1180);
+  b.advance(150);
+  const { result } = press(b);
+  b.moveGrab({ x: result.screen.x, y: result.screen.y - 300 });
+  assert.equal(b.state, "held");
+  assert.equal(b.cooldown, 1030);
+  assert.equal(b.stroke.zone, null);
+  assert.equal(b.finishingPet, false);
+  b.advance(200);
+  b.releaseGrab(true);
+  assert.equal(b.state, "falling");
+  b.advance(700);
+  assert.equal(b.state, "postLandingIdle");
+  assert.equal(b.cooldown, 130);
+  quickClick(b);
+  assert.equal(b.state, "running");
+  assert.equal(b.cooldown, 30);
+  b.advance(2700);
+  assert.equal(b.state, "walking");
+  assert.equal(b.y, b.floorTop);
+  assert.equal(b.velocity, 0);
+  assert.equal(b.cooldown, 0);
+  assert.equal(b.eligible, true);
+  assert.equal(b.canPet, true);
+});
+
+test("grabs and clicks can repeatedly interrupt each other without leaking a prior session", () => {
+  const b = create(200, 6, 1000);
+  b.setSurface(origin, 108, 700);
+  for (let i = 0; i < 20; i++) {
+    quickClick(b, i % 2 ? 30 : 75, 60, 50);
+    b.advance(50);
+    const { result } = press(b);
+    b.moveGrab({ x: result.screen.x, y: result.screen.y - 100 });
+    assert.equal(b.state, "held");
+    b.advance(180);
+    b.releaseGrab(true);
+    b.advance(600);
+    assert.equal(b.state, "postLandingIdle");
+    assert.equal(b.grab, null);
+    assert.equal(b.runRemainingMs, 0);
+    assert.equal(b.velocity, 0);
+    assert.equal(b.y, b.floorTop);
+  }
+  b.advance(1200);
+  assert.equal(b.state, "walking");
+  assert.ok(b.x >= 6 && b.x <= 1000);
+  assert.equal(b.canPet, true);
 });

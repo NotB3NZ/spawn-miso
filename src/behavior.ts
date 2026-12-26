@@ -296,6 +296,7 @@ class MisoBehavior {
 
   private resumePacing() {
     if (this.left === this.right) {
+      this.pendingTurn = false;
       this.transition("idle");
       return;
     }

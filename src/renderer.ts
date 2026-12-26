@@ -68,6 +68,7 @@ async function animateMiso() {
   // Screen coordinates survive changes to the overlay's size and origin.
   let cursor: SpritePoint | null = null;
   let buttons = 0;
+  let externalDrag = false;
   let pose: SpritePose | undefined;
   let interactive = false;
   let capturing = false;
@@ -111,6 +112,7 @@ async function animateMiso() {
   function interrupt() {
     cursor = null;
     buttons = 0;
+    externalDrag = false;
     if (pointerId !== null) endGrab();
     else updateCursor(null);
   }
@@ -126,12 +128,19 @@ async function animateMiso() {
       return;
     }
     // Leaving the strip can hide a button release from Chromium.
-    if (!point) buttons = 0;
+    if (!point) {
+      buttons = 0;
+      externalDrag = false;
+    }
+    if (externalDrag) return;
     updateCursor(point);
   }
 
   function pointerInput(event: PointerEvent) {
     if (pointerId !== null && event.pointerId !== pointerId) return;
+    // A fresh press cannot belong to a previous gesture with a missing release.
+    if (pointerId !== null && event.type === "pointerdown") interrupt();
+    externalDrag = false;
     buttons = event.buttons;
     const point = screenPoint(event);
     if (!pose || inspection) return updateCursor(point);
@@ -170,6 +179,20 @@ async function animateMiso() {
     overlay = bounds;
     if (pose) resize();
   });
+  if (isOverlay) {
+    // Native file drags can enter an interactive pixel without any pointermove.
+    // Keep passing through until a real pointer event or departure ends the drag.
+    window.addEventListener("dragenter", () => {
+      if (pointerId !== null) return;
+      externalDrag = true;
+      clickHit = null;
+      updateCursor(null);
+    });
+    window.addEventListener("drop", event => {
+      event.preventDefault();
+      interrupt();
+    });
+  }
   window.addEventListener("pointermove", pointerInput);
   window.addEventListener("pointerdown", pointerInput);
   window.addEventListener("pointerup", pointerInput);
@@ -305,8 +328,9 @@ async function animateMiso() {
       return;
     }
     canvas.style.width = "";
-    size = canvas.clientWidth;
     const area = viewport();
+    size = Math.min(canvas.clientWidth, area.width, area.height);
+    if (size < canvas.clientWidth) canvas.style.width = `${size}px`;
     const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
     const left = canWalk ? edgePadding : available / 2;
