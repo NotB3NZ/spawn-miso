@@ -43,11 +43,16 @@ function launch() {
   };
 }
 
-const runtime = { request, launch, wait: () => delay(100), now: () => performance.now() };
+const runtime = {
+  request,
+  launch,
+  wait: (signal?: AbortSignal) => delay(100, undefined, { signal }),
+  now: () => performance.now(),
+};
 const startupMs = 12_000;
 const shutdownMs = 5_000;
 
-export async function manage(action: Action, services = runtime) {
+export async function manage(action: Action, services = runtime, signal?: AbortSignal) {
   const { request, launch, wait, now } = services;
   let state: Status;
   try {
@@ -63,7 +68,7 @@ export async function manage(action: Action, services = runtime) {
     if (state === "stopping") {
       const deadline = now() + shutdownMs;
       while (state === "stopping" && now() < deadline) {
-        await wait();
+        await wait(signal);
         state = await request();
       }
       if (state !== "away") throw new Error("Shutdown was not confirmed.");
@@ -71,10 +76,11 @@ export async function manage(action: Action, services = runtime) {
     }
     if (action === "stop") throw new Error("Shutdown was not acknowledged.");
 
+    signal?.throwIfAborted();
     const checkLaunch = state === "away" ? launch() : undefined;
     const deadline = now() + startupMs;
     while (now() < deadline) {
-      await wait();
+      await wait(signal);
       state = await request();
       if (state === "roaming") return messages.roaming;
       checkLaunch?.();

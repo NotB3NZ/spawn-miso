@@ -36,6 +36,7 @@ export async function menu(version: string, commands: string[][]) {
   const unicode = ansi && /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || "");
   const style = (code: string, text: string) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
   const raw = stdin.isRaw;
+  const controller = new AbortController();
   let selected = 0;
   let detail = false;
   let status = "Checking Miso...";
@@ -88,7 +89,7 @@ export async function menu(version: string, commands: string[][]) {
     if (action !== "status") status = action === "start" ? "Summoning Miso..." : "Dismissing Miso...";
     draw();
     try {
-      status = await manage(action);
+      status = await manage(action, undefined, controller.signal);
     } catch (error) {
       status = (error as Error).message;
     }
@@ -138,6 +139,7 @@ export async function menu(version: string, commands: string[][]) {
     await done;
   } finally {
     closed = true;
+    controller.abort();
     stdin.off("keypress", keypress);
     stdin.off("end", finish);
     stdin.off("error", fail);
