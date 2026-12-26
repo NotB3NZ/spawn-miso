@@ -8,6 +8,7 @@ import { prepareRuntime } from "./runtime.mjs";
 const require = createRequire(import.meta.url);
 const { name, productName, version, appId, main } = require("../package.json");
 const electronVersion = require("electron/package.json").version;
+const signingIdentity = process.env.MISO_MAC_SIGNING_IDENTITY;
 const root = join(import.meta.dirname, "..");
 const output = join(root, "release");
 const targets = [
@@ -49,16 +50,19 @@ async function build({ platform, arch }) {
       ...(mac ? {
         extendInfo: { LSUIElement: true, CFBundleIconFile: "miso.icns" },
         osxSign: {
-          identity: "-", identityValidation: false, preAutoEntitlements: false, continueOnError: false,
+          identity: signingIdentity || "-", identityValidation: Boolean(signingIdentity),
+          preAutoEntitlements: false, continueOnError: false,
           // Ad-hoc signatures have no Team ID for hardened library validation.
           // Enable the hardened runtime when signing with a Developer ID.
           optionsForFile: file => ({
-            hardenedRuntime: false,
+            hardenedRuntime: Boolean(signingIdentity),
             ...(file.endsWith("/cli-runtime/node") ? { entitlements: [] } : {}),
           }),
         },
       } : {
-        win32metadata: { CompanyName: productName, FileDescription: productName, ProductName: productName, InternalName: name },
+        win32metadata: {
+          CompanyName: productName, FileDescription: productName, ProductName: productName, InternalName: name,
+        },
       }),
     });
     const launcher = mac ? "spawn-miso" : "spawn-miso.cmd";

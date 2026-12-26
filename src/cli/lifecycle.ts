@@ -56,7 +56,8 @@ const runtime = {
   wait: (signal?: AbortSignal) => delay(100, undefined, { signal }),
   now: () => performance.now(),
 };
-const startupMs = 12_000;
+// First launch can include OS code verification and Rosetta translation.
+const startupMs = packagedExecutable ? 45_000 : 12_000;
 const shutdownMs = 5_000;
 
 export async function manage(action: Action, services = runtime, signal?: AbortSignal) {

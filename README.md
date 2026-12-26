@@ -112,3 +112,32 @@ npm test
 ```
 
 Stop the foreground process with Ctrl+C. The preview supports the animation inspector with `--debug-zones`. The test suite builds the project and uses a temporary local socket or named pipe to exercise the CLI across processes.
+
+## Standalone packages
+
+Run `npm ci` on the build machine first. Packaging compiles TypeScript and uses Electron Packager. The first build downloads target-specific Electron and Node.js distributions. The build uses the installed Electron version and verifies the official Node.js 24.24.0 LTS archives against pinned SHA-256 hashes. It copies the Node executable and license, the compiled application, the original sprites and anatomy data, and the Electron and Chromium notices. The packaged CLI runs the same JavaScript entry point as development.
+
+| Build command | Output in `release/` |
+| --- | --- |
+| `npm run package` | All three targets on macOS, Windows x64 on Windows |
+| `npm run package:mac` | Apple Silicon and Intel bundles on a Mac |
+| `npm run package:mac -- arm64` | Apple Silicon only |
+| `npm run package:mac -- x64` | Intel only |
+| `npm run package:win` | Windows x64 on macOS or Windows |
+
+The Mac build uses `codesign`, `ditto`, and `tar`. The Windows build requires a ZIP-capable `tar`, such as the one included in modern Windows. The package folders are named `Miso Spawn-darwin-arm64`, `Miso Spawn-darwin-x64`, and `Miso Spawn-win32-x64`. Each has a matching `miso-spawn-<version>-<platform>-<arch>.zip` archive. Build outputs and downloaded Node archives stay in the ignored `release/` directory.
+
+Extract the complete archive and keep its files together. From the extracted folder, run the launcher for your platform. The same commands work from a different directory using a quoted absolute path. These launchers include their own Node.js runtime and need no global Node.js, npm, or Electron installation.
+
+```sh
+./spawn-miso
+./spawn-miso start
+./spawn-miso config show
+./spawn-miso stop
+```
+
+On Windows, use `.\spawn-miso.cmd` in PowerShell or `spawn-miso.cmd` in Command Prompt. For example, PowerShell accepts `& "C:\My Apps\Miso Spawn-win32-x64\spawn-miso.cmd" status`.
+
+Opening `Miso Spawn.app` or `Miso Spawn.exe` directly also summons the overlay. Use the launcher to manage it. Packaged and development instances share the per-user configuration and discovery directories. A first launch can take longer while the OS verifies the application or Rosetta translates the Intel build.
+
+The local macOS packages are ad-hoc signed without hardened runtime or notarization. The CLI uses V8's JIT-free mode for compatibility with Intel translation. The Windows application executable is unsigned. Gatekeeper and SmartScreen can limit use of these local builds. For a future distribution build, set `MISO_MAC_SIGNING_IDENTITY` to a Developer ID Application identity on the build Mac to enable hardened signing. Notarize and staple the bundle before archiving it for release. Sign the Windows application with Authenticode before creating its distribution archive. This build does not publish any artifacts.
