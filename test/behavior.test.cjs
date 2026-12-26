@@ -464,6 +464,26 @@ test("head scratches work on either axis with a smaller, scaled excursion", () =
   }
 });
 
+test("a long hover can turn into a scratch and switch axes without restarting petting", () => {
+  const b = create(100, 100, 100);
+  const start = petPoint(b, 72, 40);
+  stroke(b, start);
+  b.advance(3500);
+  assert.equal(b.state, "idle");
+  stroke(b, { ...start, x: start.x + 6 });
+  stroke(b, start);
+  assert.equal(b.state, "petting");
+  b.advance(500);
+  stroke(b, { ...start, y: start.y + 6 });
+  stroke(b, start);
+  assert.equal(b.stroke.lastStrokeMs, 0);
+  assert.equal(b.stroke.direction, "up");
+  assert.equal(b.elapsed, 500);
+  b.advance(365);
+  assert.equal(b.state, "petting");
+  assert.equal(b.frameIndex, 0);
+});
+
 test("a vertical back pass, a one-way sweep, and repeated jitter cannot trigger petting", () => {
   for (const path of [
     [[48, 51], [48, 63], [48, 51]],
@@ -642,10 +662,28 @@ test("the original walking back remains strokeable after sitting without changin
   for (let i = 0; i < 12; i++) {
     b.advance(150);
     const result = stroke(b, i % 2 ? start : end);
-    if (i === 0) assert.equal(result.zones.includes("back"), false);
+    if (i === 0) {
+      assert.equal(result.zones.includes("back"), false);
+      assert.equal(b.pettingZone(pose(b), result), "back");
+    }
     assert.equal(b.stroke.lastStrokeMs, 0);
     assert.equal(b.state, "petting");
   }
+});
+
+test("a walking back stroke can cross the seated head without changing its axis", () => {
+  const b = create();
+  b.advance(1100);
+  const start = petPoint(b, 50, 50);
+  const end = petPoint(b, 60, 50);
+  stroke(b, start);
+  stroke(b, end);
+  stroke(b, start);
+  assert.equal(b.state, "petting");
+  const result = stroke(b, end);
+  assert.equal(result.zone, "head");
+  assert.equal(b.pettingZone(pose(b), result), "back");
+  assert.equal(b.stroke.reversals, 2);
 });
 
 test("a confirmed scratch supersedes an investigation, and petting prevents licking", () => {

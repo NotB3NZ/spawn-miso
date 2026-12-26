@@ -99,7 +99,7 @@ function createDebugView(interactions: Interactions | null) {
       const state = inspection ? `inspection (${behavior.state} frozen)` : behavior.state;
       const eligible = !inspection && behavior.eligible ? "yes" : "no";
       const stroke = behavior.stroke;
-      const petEligible = !inspection && !buttons && behavior.canPet && petZone(result.zones);
+      const petEligible = !inspection && !buttons && behavior.canPet && behavior.pettingZone(pose, result);
       const petting = behavior.state === "petting" ? (behavior.finishingPet ? "finishing" : "active") : "inactive";
       const lastStroke = stroke.lastStrokeMs === null ? "—" : `${Math.floor(stroke.lastStrokeMs)} ms`;
       const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;

@@ -21,7 +21,7 @@ class StrokeTracker {
   lastStrokeMs: number | null = null;
   private outsideMs: number | null = null;
   private windowMs = 0;
-  private zone: PetZone | null = null;
+  zone: PetZone | null = null;
   private lastPoint: SpritePoint | null = null;
   private start: SpritePoint | null = null;
   private peak: SpritePoint | null = null;
@@ -48,9 +48,14 @@ class StrokeTracker {
   advance(delta: number) {
     if (this.lastStrokeMs !== null) this.lastStrokeMs += delta;
     if (this.outsideMs !== null) this.outsideMs += delta;
-    if (this.start) {
+    if (this.start && this.lastStrokeMs === null) {
       this.windowMs += delta;
-      if (this.windowMs > strokeConfig.windowMs && this.lastStrokeMs === null) this.reset();
+      if (this.windowMs > strokeConfig.windowMs) {
+        // Keep the stationary cursor as the origin of a fresh gesture after a long hover.
+        this.start = this.peak = this.lastPoint;
+        this.axis = null;
+        this.distance = this.reversals = this.windowMs = 0;
+      }
     }
   }
 
@@ -72,6 +77,14 @@ class StrokeTracker {
     }
 
     const minimum = (zone === "head" ? strokeConfig.headDistancePx : strokeConfig.backDistancePx) * scale;
+    if (zone === "head" && this.axis) {
+      const other = this.axis === "x" ? "y" : "x";
+      const across = Math.abs(point[other] - this.peak[other]);
+      if (across >= minimum && across > Math.abs(point[this.axis] - this.peak[this.axis])) {
+        this.start = this.peak;
+        this.axis = null;
+      }
+    }
     const dx = point.x - this.start.x;
     const dy = point.y - this.start.y;
     const axis = this.axis ?? (zone === "head" && Math.abs(dy) > Math.abs(dx) ? "y" : "x");

@@ -171,25 +171,25 @@ class MisoBehavior {
     return { left, right, top, bottom, withinReach };
   }
 
-  private pettingZone(pose: SpritePose, result: AnatomyResult) {
+  pettingZone(pose: SpritePose, result: AnatomyResult) {
     const zone = petZone(result.zones);
     const contact = this.petContact;
-    if (zone || !contact || !this.interactions) return zone;
+    if (!contact || !this.interactions || zone === this.stroke.zone) return zone;
 
     // A walking back can move out from under the cursor when Miso sits.
     // Use the original contact silhouette for stroking only, with the current display transform.
     const alpha = this.masks?.get(contact.frame);
-    if (!alpha) return null;
+    if (!alpha) return zone;
     const pixel = hitTest(result.rendered, { ...pose, frame: contact.frame }, alpha);
-    if (!pixel.hit || !pixel.source) return null;
+    if (!pixel.hit || !pixel.source) return zone;
     const frame = this.interactions.animations[contact.animation][contact.frameIndex];
     const zones: Zone[] = [];
     classifyZones(frame, pixel.source.x, pixel.source.y, zones);
-    return petZone(zones);
+    return petZone(zones) ?? zone;
   }
 
   private observeStroke(pose: SpritePose, result: AnatomyResult, buttons: number) {
-    if (!result.screen || buttons) {
+    if (!result.screen || !result.source || buttons) {
       if (this.state === "petting") this.finishingPet = true;
       else this.stroke.reset();
       return false;
