@@ -1,6 +1,11 @@
 declare function loadSpriteMetadata(): Promise<SpriteMetadata & { interactions: unknown }>;
+interface Viewport extends SpritePoint {
+  width: number;
+  height: number;
+}
+
 declare function onOverlayCursor(callback: (point: SpritePoint | null) => void, interrupted: () => void,
-                                 boundsChanged: () => void): void;
+                                 boundsChanged: (bounds: Viewport) => void): void;
 declare function setMisoInteractive(hit: boolean, capture: boolean, airborne: boolean): void;
 
 const canvas = document.querySelector("canvas")!;
@@ -68,9 +73,21 @@ async function animateMiso() {
   let capturing = false;
   let expanded = false;
   let pointerId: number | null = null;
+  let overlay: Viewport | undefined;
   let lastPointerTime = 0;
   let dragged = false;
   let previousTime: number | undefined;
+
+  function viewport() {
+    // Chromium can report the new size before its screen origin updates.
+    return overlay ?? { x: window.screenX, y: window.screenY, width: window.innerWidth, height: window.innerHeight };
+  }
+
+  function screenPoint(event: MouseEvent) {
+    if (isOverlay && event.isTrusted) return { x: event.screenX, y: event.screenY };
+    const origin = viewport();
+    return { x: event.clientX + origin.x, y: event.clientY + origin.y };
+  }
 
   function updateCursor(point: SpritePoint | null) {
     cursor = point;
@@ -81,6 +98,7 @@ async function animateMiso() {
 
   function endGrab() {
     if (pointerId === null) return;
+    advanceTo(performance.now());
     const id = pointerId;
     pointerId = null;
     buttons = 0;
@@ -100,7 +118,7 @@ async function animateMiso() {
   function pointerInput(event: PointerEvent) {
     if (pointerId !== null && event.pointerId !== pointerId) return;
     buttons = event.buttons;
-    const point = { x: event.clientX + window.screenX, y: event.clientY + window.screenY };
+    const point = screenPoint(event);
     if (!pose || inspection) return updateCursor(point);
     const now = performance.now();
     advanceTo(now);
@@ -131,7 +149,8 @@ async function animateMiso() {
   // Captured pointer events carry button state and take precedence over sampled cursor positions.
   if (isOverlay) onOverlayCursor(point => {
     if (pointerId === null) updateCursor(point);
-  }, interrupt, () => {
+  }, interrupt, bounds => {
+    overlay = bounds;
     if (pose) resize();
   });
   window.addEventListener("pointermove", pointerInput);
@@ -176,13 +195,13 @@ async function animateMiso() {
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
-    const origin = { x: window.screenX, y: window.screenY };
+    const origin = viewport();
     const local = point && { x: point.x - origin.x, y: point.y - origin.y };
     return queryAnatomy(local, pose, masks.get(pose.frame)!, interactions, origin);
   }
 
   function updateHit() {
-    if (!pose || (!cursor && !interactive && !debug && behavior.eligible)) return false;
+    if (!pose || (!cursor && !interactive && !expanded && !debug && behavior.eligible)) return;
     let result = query(cursor, pose);
     const changed = !inspection && behavior.observe(pose, result, buttons);
     if (changed) {
@@ -198,13 +217,13 @@ async function animateMiso() {
       expanded = behavior.airborne;
       setMisoInteractive(interactive, capturing, expanded);
     }
-    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, capture, inspection);
+    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, capture, viewport(), inspection);
   }
 
   if (debugHit || debugZones) {
     window.addEventListener("click", event => {
       if (!pose || dragged) return;
-      const result = query({ x: event.clientX + window.screenX, y: event.clientY + window.screenY }, pose);
+      const result = query(screenPoint(event), pose);
       if (result.hit) console.info("[Miso click] " + JSON.stringify(result));
     });
   }
@@ -243,7 +262,8 @@ async function animateMiso() {
     }
     canvas.style.width = "";
     size = canvas.clientWidth;
-    const available = window.innerWidth - size;
+    const area = viewport();
+    const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
     const left = canWalk ? edgePadding : available / 2;
     behavior.setBounds(left, available - left);
@@ -252,10 +272,10 @@ async function animateMiso() {
     const scale = size / canvas.height;
     const pawOffset = atlas.floorY * scale;
     // The paw and tail outlines extend up to four atlas pixels below floorY.
-    const floor = isOverlay ? window.innerHeight - 4 * scale : window.innerHeight * 0.72;
+    const floor = isOverlay ? area.height - 4 * scale : area.height * 0.72;
     const floorTop = Math.max(0, floor - pawOffset);
-    const heldTop = Math.max(0, Math.min(floorTop, window.innerHeight - heldBottom * scale));
-    behavior.setSurface({ x: window.screenX, y: window.screenY }, size, floorTop, heldTop);
+    const heldTop = Math.max(0, Math.min(floorTop, area.height - heldBottom * scale));
+    behavior.setSurface(area, size, floorTop, heldTop);
     paint();
     updateHit();
   }

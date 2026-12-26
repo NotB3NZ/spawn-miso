@@ -49,7 +49,7 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
   }
 
   return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult,
-          behavior: MisoBehavior, buttons: number, capture: boolean, inspection?: FrameInspector) => {
+          behavior: MisoBehavior, buttons: number, capture: boolean, area: Viewport, inspection?: FrameInspector) => {
     if (lastFrame !== pose.frame) {
       context.putImageData(tintFrame(pose, alpha), 0, 0);
       lastFrame = pose.frame;
@@ -105,10 +105,13 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
       const anchor = result.grab?.screen;
       const offset = result.screen && anchor
         ? { x: result.screen.x - anchor.x, y: result.screen.y - anchor.y } : null;
-      const floor = window.screenY + behavior.floorTop + floorY * pose.height / canvas.height;
+      const floor = area.y + behavior.floorTop + floorY * pose.height / canvas.height;
       const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;
+      const abovePanel = !isOverlay && !inspection && pose.top < info.offsetHeight;
       info.style.left = onLeft ? "auto" : "2px";
       info.style.right = onLeft ? "2px" : "auto";
+      info.style.top = abovePanel ? "auto" : "2px";
+      info.style.bottom = abovePanel ? "2px" : "auto";
       info.textContent = `${state}  ${title}  ${zone}  ${hit}\n` +
         `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}\n` +
         `lick ${session}  cycles ${behavior.lickCycles}  in reach ${region?.withinReach ? "yes" : "no"}\n` +
@@ -120,7 +123,7 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
         `drag ${(behavior.grab?.distance ?? 0).toFixed(1)}/${grabConfig.thresholdPx} px  ` +
         `buttons ${buttons}  capture ${capture ? "yes" : "no"}\n` +
         `anchor ${coordinates(anchor ?? null)}  cursor − grab ${coordinates(offset)}\n` +
-        `screen ${coordinates({ x: window.screenX + pose.left, y: window.screenY + pose.top })}  ` +
+        `screen ${coordinates({ x: area.x + pose.left, y: area.y + pose.top })}  ` +
         `speed ${behavior.velocity.toFixed(0)} px/s  floor ${floor.toFixed(1)}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +

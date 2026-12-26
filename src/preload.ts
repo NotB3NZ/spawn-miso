@@ -5,10 +5,10 @@ contextBridge.exposeInMainWorld("loadSpriteMetadata", () =>
 );
 
 contextBridge.exposeInMainWorld("onOverlayCursor", (callback: (point: SpritePoint | null) => void,
-                                                  interrupted: () => void, boundsChanged: () => void) => {
+                                                  interrupted: () => void, boundsChanged: (bounds: Viewport) => void) => {
   ipcRenderer.on("overlay-cursor", (_event, point: SpritePoint | null) => callback(point));
   ipcRenderer.on("overlay-interrupted", () => interrupted());
-  ipcRenderer.on("overlay-bounds", () => boundsChanged());
+  ipcRenderer.on("overlay-bounds", (_event, bounds: Viewport) => boundsChanged(bounds));
 });
 
 contextBridge.exposeInMainWorld("setMisoInteractive", (hit: boolean, capture: boolean, airborne: boolean) => {

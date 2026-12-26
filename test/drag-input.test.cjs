@@ -1,0 +1,131 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const vm = require("node:vm");
+const atlas = require("../assets/miso-original-sprites.json");
+const interactions = require("../assets/miso-interactions.json");
+
+// Exercise the actual renderer listeners and routing with a controllable pointer and clock.
+const sheet = { width: 1296, height: 1296, data: new Uint8ClampedArray(1296 * 1296 * 4).fill(255) };
+sheet.data[3] = 0;
+sheet.data.fill(0, (864 + 201) * sheet.width * 4, 1080 * sheet.width * 4);
+
+async function overlay() {
+  const window = Object.assign(new EventTarget(), {
+    location: { search: "?mode=overlay" },
+    screenX: -200, screenY: 650, innerWidth: 600, innerHeight: 108,
+  });
+  const canvas = Object.assign(new EventTarget(), {
+    width: 216, height: 216, clientWidth: 108, style: {},
+    getContext: () => ({ clearRect() {}, drawImage() {} }),
+    setPointerCapture(id) { this.pointerId = id; },
+    hasPointerCapture(id) { return this.pointerId === id; },
+    releasePointerCapture() { this.pointerId = null; },
+  });
+  const document = Object.assign(new EventTarget(), { baseURI: "file:///index.html", querySelector: () => canvas });
+  let time = 0;
+  let paint;
+  let onBounds;
+  let interrupt;
+  const routes = [];
+  const context = vm.createContext({
+    window, document, URL, URLSearchParams, console,
+    performance: { now: () => time },
+    requestAnimationFrame: callback => { paint = callback; },
+    loadSpriteMetadata: async () => ({ ...atlas, interactions }),
+    onOverlayCursor: (_cursor, cancel, bounds) => { interrupt = cancel; onBounds = bounds; },
+    setMisoInteractive: (hit, capture, airborne) => routes.push({ hit, capture, airborne }),
+    Image: class {
+      naturalWidth = sheet.width;
+      naturalHeight = sheet.height;
+      async decode() {}
+    },
+    OffscreenCanvas: class {
+      getContext() { return { drawImage() {}, getImageData: () => sheet }; }
+    },
+  });
+  for (const name of ["hit-test", "anatomy", "inspection", "stroke", "grab", "behavior", "renderer"]) {
+    vm.runInContext(readFileSync(join(__dirname, "../dist", name + ".js"), "utf8"), context);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  function tick(delta) {
+    time += delta;
+    paint(time);
+  }
+  function pointer(type, x, y, buttons = 1, button = 0) {
+    const event = Object.assign(new Event(type), {
+      pointerType: "mouse", pointerId: 1, clientX: x, clientY: y, buttons, button,
+    });
+    window.dispatchEvent(event);
+  }
+  tick(0);
+  return { canvas, window, document, routes, tick, pointer, onBounds, interrupt };
+}
+
+test("the renderer captures only primary presses on opaque pixels and keeps a click in the strip", async () => {
+  const { pointer, canvas, routes, tick } = await overlay();
+  pointer("pointerdown", 246, 8.5);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  pointer("pointerdown", 300, 55, 2, 2);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  pointer("pointerdown", 300, 55);
+  assert.equal(canvas.hasPointerCapture(1), true);
+  const original = canvas.style.transform;
+  tick(1500);
+  pointer("pointermove", 303, 52);
+  assert.equal(canvas.style.transform, original);
+  pointer("pointerup", 303, 52, 0);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.some(route => route.airborne), false);
+  assert.deepEqual(routes.at(-1), { hit: true, capture: false, airborne: false });
+});
+
+test("screen-space movement survives expansion and release restores click-through before landing", async () => {
+  const { pointer, canvas, routes, tick, onBounds } = await overlay();
+  pointer("pointerdown", 300, 55);
+  pointer("pointermove", 300, 50);
+  assert.deepEqual(routes.at(-1), { hit: true, capture: true, airborne: true });
+  // The new bounds can arrive before Chromium updates its own window metrics.
+  onBounds({ x: -200, y: -150, width: 600, height: 908 });
+  assert.equal(canvas.style.top, "803.5px");
+  pointer("pointermove", 225, 200);
+  tick(870);
+  assert.equal(canvas.style.top, "166.75px");
+  const position = canvas.style.transform;
+  pointer("pointerup", 225, 200, 0);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.deepEqual(routes.at(-1), { hit: true, capture: false, airborne: true });
+  tick(250);
+  assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: true });
+  assert.equal(canvas.style.transform, position);
+  tick(800);
+  assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false });
+  onBounds({ x: -200, y: 650, width: 600, height: 108 });
+  assert.equal(canvas.style.top, "8.5px");
+  assert.equal(canvas.style.transform, position);
+});
+
+test("lost capture, missing button state, cancellation and interruption all release the drag", async () => {
+  for (const cause of ["lost", "no buttons", "cancel", "blur", "unresponsive", "timeout"]) {
+    const { pointer, canvas, window, routes, tick, onBounds, interrupt } = await overlay();
+    pointer("pointerdown", 300, 55);
+    pointer("pointermove", 300, 49);
+    onBounds({ x: -200, y: -150, width: 600, height: 908 });
+    pointer("pointermove", 225, 200);
+    tick(200);
+    if (cause === "lost") {
+      canvas.releasePointerCapture(1);
+      canvas.dispatchEvent(Object.assign(new Event("lostpointercapture"), { pointerId: 1 }));
+    } else if (cause === "no buttons") pointer("pointermove", 225, 200, 0);
+    else if (cause === "cancel") pointer("pointercancel", 225, 200, 0);
+    else if (cause === "blur") window.dispatchEvent(new Event("blur"));
+    else if (cause === "unresponsive") interrupt();
+    else tick(30000);
+    assert.equal(canvas.hasPointerCapture(1), false, cause);
+    assert.equal(routes.at(-1).capture, false, cause);
+    assert.equal(routes.at(-1).airborne, true, cause);
+    tick(1100);
+    assert.deepEqual(routes.at(-1), { hit: false, capture: false, airborne: false }, cause);
+  }
+});

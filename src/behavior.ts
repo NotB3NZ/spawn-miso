@@ -142,15 +142,15 @@ class MisoBehavior {
   }
 
   setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop) {
-    // A window resize changes local coordinates. Keep a fall at the same height above the floor.
-    const lift = this.floorTop - this.y;
+    // Preserve the screen position during a fall, even if the work area moves.
+    const screenY = this.origin.y + this.y;
     this.origin = origin;
     this.size = size;
     this.floorTop = floorTop;
     this.heldBottom = heldBottom;
-    this.y = Math.max(0, floorTop - lift);
+    this.y = this.state === "falling" ? Math.max(0, screenY - origin.y) : floorTop;
     if (this.state === "held") this.placeHeld();
-    if (this.state === "falling" && this.y === floorTop) this.land();
+    if (this.state === "falling" && this.y >= floorTop) this.land();
   }
 
   beginGrab(pose: SpritePose, result: AnatomyResult) {

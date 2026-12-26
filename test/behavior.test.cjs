@@ -24,6 +24,7 @@ const origin = { x: -200, y: 650 };
 function create(x = 100, left = 6, right = 600) {
   const behavior = new MisoBehavior(clocks, interactions, x, masks);
   behavior.setBounds(left, right);
+  behavior.setSurface(origin, 108, 8.5);
   return behavior;
 }
 
@@ -31,7 +32,7 @@ function pose(b, size = 108) {
   return {
     animation: b.animation, frameIndex: b.frameIndex, facing: b.facing,
     frame: atlas.animations[b.animation].frames[b.frameIndex],
-    left: b.x, top: 8.5, width: size, height: size,
+    left: b.x, top: b.y, width: size, height: size,
   };
 }
 
@@ -393,7 +394,7 @@ test("repeated cycles, departure, cooldown and walking distance agree at 30–14
 
 function petPoint(b, x, y, size = 108) {
   const scale = size / 108;
-  return { x: b.x + (b.facing === "right" ? x : 108 - x) * scale, y: 8.5 + y * scale };
+  return { x: b.x + (b.facing === "right" ? x : 108 - x) * scale, y: b.y + y * scale };
 }
 
 function stroke(b, point, buttons = 0, size = 108) {
@@ -752,5 +753,271 @@ test("stroke timing and full-cycle completion agree from 30 to 144 Hz", () => {
       }
     }
     assert.ok(Math.abs(b.x - (100 + 340 * 0.064)) < 1e-7);
+  }
+});
+
+function press(b, x = 55, y = 53, size = 108, alpha = opaque) {
+  const current = pose(b, size);
+  const point = petPoint(b, x, y, size);
+  const result = browser.queryAnatomy(point, current, alpha, interactions, origin);
+  return { result, accepted: b.beginGrab(current, result) };
+}
+
+function lift(b, height, x = 250) {
+  b.setSurface(origin, 108, 900);
+  assert.equal(press(b).accepted, true);
+  b.moveGrab({ x: origin.x + x + 50.75, y: origin.y + 900 - height + 33.25 });
+  b.advance(870);
+  assert.equal(b.state, "held");
+  assert.equal(b.x, x);
+  assert.equal(b.y, 900 - height);
+}
+
+test("only opaque presses start a pending grab and a click preserves the walking phase", () => {
+  const b = create();
+  b.advance(1200);
+  const mask = new Uint8Array(216 * 216);
+  mask[106 * 216 + 110] = 63;
+  assert.equal(press(b, 55, 53, 108, mask).accepted, false);
+  assert.equal(b.grab, null);
+  mask[106 * 216 + 110] = 64;
+  const { accepted, result } = press(b, 55, 53, 108, mask);
+  assert.equal(accepted, true);
+  assert.equal(b.pendingGrab, true);
+  assert.equal(b.grab.contact.x, result.sprite.x);
+  assert.equal(b.grab.contact.y, result.sprite.y);
+  assert.equal(b.grab.start.x, result.screen.x);
+  const x = b.x;
+  const phase = b.elapsed;
+  b.moveGrab({ x: result.screen.x + 3, y: result.screen.y - 3 });
+  b.advance(500);
+  assert.equal(b.pendingGrab, true);
+  assert.equal(b.x, x);
+  assert.equal(b.elapsed, phase);
+  b.releaseGrab();
+  assert.equal(b.grab, null);
+  assert.equal(b.state, "walking");
+  b.advance(250);
+  assert.equal(b.x, x + 16);
+});
+
+test("five pixels activates a drag from any anatomical zone without snapping to the anchor", () => {
+  for (const [zone, x, y] of [
+    ["head", 74, 40], ["back", 50, 54], ["body", 60, 75], ["tail", 28, 88], ["paws", 75, 93],
+  ]) {
+    const b = create();
+    const { result, accepted } = press(b, x, y);
+    assert.equal(result.zone, zone);
+    assert.equal(accepted, true);
+    b.moveGrab({ x: result.screen.x + 3, y: result.screen.y - 4 });
+    assert.equal(b.state, "held");
+    assert.equal(b.pendingGrab, false);
+    assert.equal(b.grab.distance, 5);
+    assert.equal(b.frameIndex, 0);
+    assert.equal(b.x, 103);
+    assert.equal(b.y, 4.5);
+    b.moveGrab({ x: result.screen.x, y: result.screen.y });
+    assert.equal(b.state, "held");
+  }
+});
+
+test("the held loop follows all six frame anchors at multiple scales in either direction", () => {
+  for (const size of [54, 108, 216]) {
+    for (const facing of ["right", "left"]) {
+      const b = create(facing === "left" ? 600 : 100);
+      if (facing === "left") b.advance(1100);
+      b.setSurface(origin, size, 800);
+      const { accepted } = press(b, 73.25, 39.5, size);
+      assert.equal(accepted, true);
+      const cursor = { x: origin.x + 310, y: origin.y + 290 };
+      b.moveGrab(cursor);
+      b.advance(870);
+      assert.equal(clocks.held.duration, 870);
+      for (let i = 0; i < 12; i++) {
+        assert.equal(b.frameIndex, i % 6);
+        assert.equal(b.facing, facing);
+        const anchor = browser.anchorPosition(interactions.animations.held[i % 6].grab, pose(b, size), origin);
+        assert.equal(anchor.screen.x, cursor.x);
+        assert.equal(anchor.screen.y, cursor.y);
+        b.advance(145);
+      }
+    }
+  }
+});
+
+test("expanding and moving the overlay preserves the grab in screen space and clamps both axes", () => {
+  const b = create();
+  const { result } = press(b, 50, 53);
+  b.moveGrab({ x: result.screen.x, y: result.screen.y - 5 });
+  const originalTop = b.y + origin.y;
+  b.setSurface({ x: origin.x, y: origin.y - 700 }, 108, 708.5);
+  assert.equal(b.y + origin.y - 700, originalTop);
+  b.moveGrab({ x: origin.x + 200, y: origin.y - 400 });
+  b.advance(180);
+  assert.ok(b.y < 700);
+  const moved = { x: -460, y: -180 };
+  b.setBounds(6, 920);
+  b.setSurface(moved, 108, 950, 949);
+  b.moveGrab({ x: moved.x + 300, y: moved.y + 500 });
+  const tip = browser.anchorPosition(interactions.animations.held[b.frameIndex].grab, pose(b), moved);
+  assert.equal(tip.screen.x, moved.x + 300);
+  assert.equal(tip.screen.y, moved.y + 500);
+  b.moveGrab({ x: moved.x - 10, y: moved.y - 10 });
+  assert.equal(b.x, 6);
+  assert.equal(b.y, 0);
+  b.moveGrab({ x: moved.x + 1500, y: moved.y + 1200 });
+  assert.equal(b.x, 920);
+  assert.equal(b.y, 949);
+  b.releaseGrab();
+  b.advance(100);
+  assert.equal(b.state, "postLandingIdle");
+  assert.equal(b.y, 950);
+  b.advance(1200);
+  assert.equal(b.facing, "left");
+});
+
+test("release starts from rest, accelerates to terminal speed and keeps the horizontal position", () => {
+  const b = create();
+  lift(b, 850);
+  b.releaseGrab();
+  assert.equal(b.state, "falling");
+  assert.equal(b.velocity, 0);
+  assert.equal(b.grab, null);
+  b.advance(100);
+  assert.equal(b.velocity, 140);
+  assert.equal(b.y, 57);
+  b.advance(400);
+  assert.equal(b.velocity, 700);
+  assert.equal(b.y, 225);
+  b.advance(300);
+  assert.equal(b.velocity, 900);
+  assert.ok(Math.abs(b.y - (50 + 900 * 0.8 - 900 ** 2 / 2800)) < 1e-7);
+  assert.equal(b.x, 250);
+  assert.equal(b.canPet, false);
+  assert.equal(b.eligible, false);
+  assert.equal(press(b).accepted, false);
+});
+
+test("floor contact is exact at every drop height and carries unused time into landing idle", () => {
+  for (const height of [0, 1, 40, 250, 800]) {
+    const b = create();
+    lift(b, height);
+    b.releaseGrab();
+    const duration = height <= 900 ** 2 / 2800
+      ? Math.sqrt(2 * height / 1400) * 1000
+      : (900 / 1400 + (height - 900 ** 2 / 2800) / 900) * 1000;
+    if (height > 0) {
+      b.advance(duration - 1);
+      assert.equal(b.state, "falling");
+      assert.ok(b.y < 900);
+      b.advance(1);
+    }
+    assert.equal(b.state, "postLandingIdle");
+    assert.equal(b.velocity, 0);
+    assert.equal(b.y, 900);
+    assert.equal(b.x, 250);
+    assert.equal(b.animation, "idle");
+    assert.equal(b.canPet, false);
+    assert.equal(b.eligible, false);
+    b.advance(1199);
+    assert.equal(b.state, "postLandingIdle");
+    b.advance(1);
+    assert.equal(b.state, "walking");
+    assert.equal(b.eligible, true);
+    assert.equal(b.canPet, true);
+  }
+  const b = create();
+  lift(b, 700);
+  b.releaseGrab();
+  b.advance(3000);
+  assert.equal(b.y, 900);
+  assert.equal(b.state, "walking");
+  const flight = (900 / 1400 + (700 - 900 ** 2 / 2800) / 900) * 1000;
+  assert.ok(Math.abs(b.x - (250 + (1800 - flight) * 0.064)) < 1e-7);
+});
+
+test("a resize during a fall keeps the remaining lift and velocity until the new floor is reached", () => {
+  const b = create();
+  lift(b, 400);
+  b.releaseGrab();
+  b.advance(200);
+  const moved = { x: -40, y: 850 };
+  b.setSurface(moved, 108, 700);
+  assert.equal(b.y, 328);
+  assert.equal(b.velocity, 280);
+  b.setSurface(moved, 108, 150);
+  assert.equal(b.state, "postLandingIdle");
+  assert.equal(b.y, 150);
+  assert.equal(b.velocity, 0);
+});
+
+test("a press cancels investigation and partial strokes, and dragging takes priority over licking or petting", () => {
+  const b = create();
+  observe(b, inFront(b));
+  b.advance(200);
+  assert.equal(press(b).accepted, true);
+  assert.equal(b.hoverMs, 0);
+  assert.equal(b.state, "idle");
+  b.releaseGrab();
+  stroke(b, petPoint(b, 44, 56));
+  stroke(b, petPoint(b, 54, 56));
+  assert.equal(press(b).accepted, true);
+  b.releaseGrab();
+  stroke(b, petPoint(b, 44, 56));
+  assert.equal(b.state, "idle");
+  for (const action of ["licking", "petting"]) {
+    const active = create();
+    active.setSurface(origin, 108, 900);
+    if (action === "licking") {
+      observe(active, inFront(active));
+      active.advance(400);
+    } else {
+      startPetting(active);
+    }
+    const { result } = press(active);
+    active.advance(50);
+    assert.equal(active.state, action);
+    assert.equal(active.cooldown, 0);
+    active.moveGrab({ ...result.screen, y: result.screen.y - 200 });
+    assert.equal(active.state, "held");
+    assert.equal(active.cooldown, action === "licking" ? 2500 : 0);
+    assert.equal(active.stroke.lastStrokeMs, null);
+    active.advance(300);
+    active.releaseGrab();
+    assert.equal(active.cooldown, action === "licking" ? 2200 : 0);
+    active.advance(1900);
+    assert.equal(active.state, "walking");
+    assert.equal(active.cooldown, action === "licking" ? 300 : 0);
+    assert.equal(active.canPet, true);
+  }
+});
+
+test("a click during petting cannot leave a stationary session running indefinitely", () => {
+  const b = create();
+  startPetting(b);
+  b.advance(100);
+  press(b);
+  b.releaseGrab();
+  b.advance(765);
+  assert.equal(b.state, "postPetIdle");
+});
+
+test("a fall and its landing pause agree at 30–144 Hz", () => {
+  const landMs = (900 / 1400 + (700 - 900 ** 2 / 2800) / 900) * 1000;
+  for (const hz of [30, 60, 90, 120, 144]) {
+    const b = create();
+    lift(b, 700);
+    b.releaseGrab();
+    let last = 0;
+    for (let i = 1; i <= 3 * hz; i++) {
+      const now = i * 1000 / hz;
+      b.advance(now - last);
+      last = now;
+      const t = now / 1000;
+      const distance = t < 900 / 1400 ? 700 * t * t : 900 * t - 900 ** 2 / 2800;
+      assert.ok(Math.abs(b.y - Math.min(900, 200 + distance)) < 1e-6);
+      assert.equal(b.state, now < landMs ? "falling" : now < landMs + 1200 ? "postLandingIdle" : "walking");
+      assert.ok(Math.abs(b.x - (250 + Math.max(0, now - landMs - 1200) * 0.064)) < 1e-6);
+    }
   }
 });
