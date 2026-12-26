@@ -188,7 +188,7 @@ async function animateMiso() {
     if (stripSize !== undefined) confirmedSize = stripSize;
     if (pose) resize();
     if (confirmedSize === requestedSize && onResize) {
-      onResize();
+      onResize(!behavior.canResize);
       onResize = undefined;
     }
   });
@@ -255,7 +255,8 @@ async function animateMiso() {
   let desiredSize = preferences.size;
   let requestedSize = desiredSize;
   let confirmedSize = desiredSize;
-  let onResize: (() => void) | undefined;
+  let onResize: ((deferred: boolean) => void) | undefined;
+  let resizeAfterGesture = false;
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
@@ -279,6 +280,11 @@ async function animateMiso() {
 
   function updateHit(pointerMotion = false) {
     if (!pose) return;
+    // A press can arrive between asking Electron for new bounds and receiving them.
+    if (resizeAfterGesture && behavior.canResize) {
+      resize();
+      return;
+    }
     if (!debug) {
       // Capture already owns the input. Outside the sprite and nose reach, only
       // a pending interaction needs to see a departure.
@@ -349,7 +355,9 @@ async function animateMiso() {
     }
     const area = viewport();
     const availableHeight = isOverlay ? area.height : area.height * 0.72 * canvas.height / atlas.floorY;
-    size = Math.min(confirmedSize, area.width, availableHeight);
+    const fitted = Math.min(confirmedSize, area.width, availableHeight);
+    resizeAfterGesture = !behavior.canResize && size !== fitted;
+    if (!resizeAfterGesture) size = fitted;
     canvas.style.width = `${size}px`;
     const available = area.width - size;
     const canWalk = available - 2 * edgePadding >= minWalkDistance;
@@ -377,11 +385,11 @@ async function animateMiso() {
       desiredSize = next.size;
       const resizing = desiredSize !== confirmedSize;
       const deferred = resizing && !behavior.canResize;
-      const resized = resizing && !deferred ? new Promise<void>(resolve => { onResize = resolve; }) : undefined;
+      const resized = resizing && !deferred ? new Promise<boolean>(resolve => { onResize = resolve; }) : undefined;
       paint();
       updateHit();
-      await resized;
-      return deferred || finishing ? "deferred" : "applied";
+      const interrupted = await resized;
+      return deferred || interrupted || finishing ? "deferred" : "applied";
     });
     reportMisoPaint(true);
   }

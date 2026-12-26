@@ -12,7 +12,7 @@ const sheet = { width: 1296, height: 1296, data: new Uint8ClampedArray(1296 * 12
 sheet.data[3] = 0;
 sheet.data.fill(0, (864 + 201) * sheet.width * 4, 1080 * sheet.width * 4);
 
-async function overlay(preferences = defaults()) {
+async function overlay(preferences = defaults(), autoBounds = true) {
   const window = Object.assign(new EventTarget(), {
     location: { search: "?mode=overlay" },
     screenX: -200, screenY: 650, innerWidth: 600, innerHeight: preferences.size,
@@ -47,7 +47,7 @@ async function overlay(preferences = defaults()) {
       if (!airborne && size !== stripSize) {
         sizes.push(size);
         stripSize = size;
-        onBounds({ x: -200, y: 650 + preferences.size - size, width: 600, height: size }, size);
+        if (autoBounds) onBounds({ x: -200, y: 650 + preferences.size - size, width: 600, height: size }, size);
       }
     },
     Image: class {
@@ -101,6 +101,17 @@ test("a live resize preserves the horizontal center, uses the new floor and rest
   assert.equal(routes.at(-1).hit, true);
   tick(100);
   assert.ok(Math.abs(center() - started - 18.4) < 1e-6);
+});
+
+test("a press arriving before the new window bounds defers the sprite resize until release", async () => {
+  const { canvas, pointer, apply, onBounds } = await overlay(defaults(), false);
+  const resizing = apply({ ...defaults(), size: 216 });
+  pointer("pointerdown", 300, 55);
+  onBounds({ x: -200, y: 542, width: 600, height: 216 }, 216);
+  assert.equal(await resizing, "deferred");
+  assert.equal(canvas.style.width, "108px");
+  pointer("pointerup", 300, 163, 0);
+  assert.equal(canvas.style.width, "216px");
 });
 
 test("pending presses defer the resize and cancellation releases capture without a click", async () => {

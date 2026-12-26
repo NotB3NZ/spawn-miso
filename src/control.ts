@@ -9,18 +9,30 @@ export type Status = "away" | "starting" | "roaming" | "stopping";
 export type ApplyResult = "applied" | "deferred" | "unconfirmed";
 type Reload = () => Promise<ApplyResult>;
 const windows = process.platform === "win32";
-const directory = join(dirname(configPath()), "run");
-const record = join(directory, "instance");
 const protocol = "spawn-miso/1 ";
 const timeoutMs = 1000;
 
+function runtimeDirectory() {
+  return join(dirname(configPath()), "run");
+}
+
 // Each overlay has its own endpoint. An old stop request cannot target its replacement.
-function address(id: string) {
+function address(directory: string, id: string) {
   return windows ? `\\\\.\\pipe\\miso-spawn-${id}` : join(directory, id);
 }
 
-function session(): string | undefined {
+function checkDirectory(directory: string) {
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || (!windows && (info.uid !== process.getuid!() || (info.mode & 0o077)))) {
+    throw new Error("Miso's runtime directory must be private to the current user.");
+  }
+}
+
+function session(directory: string): string | undefined {
   try {
+    checkDirectory(directory);
+    const record = join(directory, "instance");
+    if (!lstatSync(record).isFile()) throw new Error("Invalid Miso discovery record.");
     const id = readFileSync(record, "utf8");
     return /^[a-zA-Z0-9_-]{22}$/.test(id) ? id : undefined;
   } catch (error) {
@@ -31,10 +43,11 @@ function session(): string | undefined {
 export function request(action: "reload"): Promise<ApplyResult | "away">;
 export function request(action?: "status" | "stop"): Promise<Status>;
 export async function request(action: "status" | "stop" | "reload" = "status"): Promise<Status | ApplyResult> {
-  const id = session();
+  const directory = runtimeDirectory();
+  const id = session(directory);
   if (!id) return "away";
   return new Promise((resolve, reject) => {
-    const socket = createConnection(address(id));
+    const socket = createConnection(address(directory, id));
     let reply = "";
     socket.setTimeout(action === "reload" ? 4000 : timeoutMs, () => socket.destroy(new Error("Control request timed out.")));
     socket.once("connect", () => socket.write(protocol + action + "\n"));
@@ -63,19 +76,18 @@ export async function request(action: "status" | "stop" | "reload" = "status"): 
 }
 
 export async function serve(quit: () => void) {
+  const directory = runtimeDirectory();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const info = lstatSync(directory);
-  if (!info.isDirectory() || (!windows && (info.uid !== process.getuid!() || (info.mode & 0o077)))) {
-    throw new Error("Miso's runtime directory must be private to the current user.");
-  }
-  return withLock(join(directory, "startup.lock"), () => listen(quit));
+  checkDirectory(directory);
+  return withLock(join(directory, "startup.lock"), () => listen(directory, quit));
 }
 
-async function listen(quit: () => void) {
-  const previous = session();
+async function listen(directory: string, quit: () => void) {
+  const record = join(directory, "instance");
+  const previous = session(directory);
   if (previous && await request() !== "away") return;
   if (previous && !windows) {
-    const path = address(previous);
+    const path = address(directory, previous);
     if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
   }
 
@@ -120,7 +132,7 @@ async function listen(quit: () => void) {
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(address(id), resolve);
+    server.listen(address(directory, id), resolve);
   });
   const pending = join(directory, id + ".tmp");
   try {
@@ -141,7 +153,7 @@ async function listen(quit: () => void) {
       state = "stopping";
       markReady();
       server.close();
-      if (session() === id) unlinkSync(record);
+      if (session(directory) === id) unlinkSync(record);
     },
   };
 }

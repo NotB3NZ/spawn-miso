@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const { defaults } = require("../dist/preferences.js");
 
-function overlayFixture(size = defaults().size) {
+function overlayFixture(size = defaults().size, argv = []) {
   const screen = new EventEmitter();
   const ipcMain = new EventEmitter();
   const area = { x: -100, y: 34, width: 1280, height: 860 };
@@ -17,9 +17,10 @@ function overlayFixture(size = defaults().size) {
   let time = 0;
   let sample;
   const context = vm.createContext({
-    exports: {}, process: { argv: [], platform: "win32" },
+    exports: {}, process: { argv, platform: "win32" }, setTimeout, clearTimeout,
     require: name => {
       if (name === "electron") return { app, screen, ipcMain, Menu: { setApplicationMenu() {} } };
+      if (name === "./config") return { readPreferences: async () => ({ preferences: { ...defaults(), size: 144 } }) };
       return name.startsWith(".") ? require(join(__dirname, "../dist", name)) : require(name);
     },
     performance: { now: () => time },
@@ -50,15 +51,50 @@ function overlayFixture(size = defaults().size) {
     },
     setIgnoreMouseEvents: value => ignored.push(value),
   });
-  context.configureOverlay(window, page, size);
-  const interaction = (hit, capture, airborne) =>
-    ipcMain.emit("miso-interactive", { sender: contents, senderFrame: contents.mainFrame }, hit, capture, airborne);
+  const reload = context.configureOverlay(window, page, size);
+  const event = { sender: contents, senderFrame: contents.mainFrame };
+  const interaction = (hit, capture, airborne, nextSize) =>
+    ipcMain.emit("miso-interactive", event, hit, capture, airborne, nextSize);
   const tick = ms => {
     time += ms;
     sample?.();
   };
-  return { area, cursor, screen, contents, window, ipcMain, messages, changes, ignored, interaction, tick };
+  return { area, cursor, screen, contents, window, ipcMain, messages, changes, ignored, interaction, tick, reload, event };
 }
+
+test("live acknowledgements require the correct overlay frame and request ID", async () => {
+  const { contents, window, ipcMain, messages, reload, event } = overlayFixture();
+  contents.emit("did-finish-load");
+  const result = reload();
+  await new Promise(resolve => setImmediate(resolve));
+  const { channel, data: id } = messages.at(-1);
+  assert.equal(channel, "miso-preferences");
+  ipcMain.emit("miso-preferences-result", { ...event, sender: {} }, id, "applied");
+  ipcMain.emit("miso-preferences-result", event, id - 1, "applied");
+  ipcMain.emit("miso-preferences-result", event, id, "deferred");
+  assert.equal(await result, "deferred");
+  assert.equal(ipcMain.listenerCount("miso-preferences-result"), 0);
+  const interrupted = reload();
+  await new Promise(resolve => setImmediate(resolve));
+  window.emit("closed");
+  assert.equal(await interrupted, "unconfirmed");
+  assert.equal(ipcMain.listenerCount("miso-preferences-result"), 0);
+});
+
+test("a size update inside the debug strip refreshes geometry without a window resize", () => {
+  const { contents, window, interaction, messages, changes } = overlayFixture(108, ["--debug-zones"]);
+  contents.emit("did-finish-load");
+  const before = messages.length;
+  interaction(false, false, false, 54);
+  assert.equal(window.getBounds().height, 144);
+  assert.equal(changes.length, 0);
+  assert.equal(messages.length, before + 1);
+  interaction(false, false, false, 900);
+  assert.equal(messages.length, before + 1);
+  interaction(false, false, false, 216);
+  assert.equal(window.getBounds().height, 216);
+  window.emit("closed");
+});
 
 test("the strip returns to the configured height and stays inside the work area", () => {
   for (const size of [54, 216]) {

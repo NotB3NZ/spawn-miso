@@ -56,13 +56,18 @@ Use ↑ and ↓ to move, Enter to select, Escape to return from a details screen
 
 The CLI starts a detached overlay. Closing the menu or terminal leaves Miso running. The foreground overlay from `npm run dev` shares the same control endpoint, so `spawn-miso stop` also dismisses it. Preview windows run separately.
 
-The controller uses a private runtime record in the user's temporary directory, a Unix domain socket on macOS and Linux, and a named pipe on Windows. Use the same temporary directory across terminals. A fresh endpoint is published for each launch. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code.
+The controller keeps a private discovery record in the `run` directory beside `config.json`. Terminals can use different working directories and temporary directories. Each launch publishes a fresh Unix domain socket on macOS and Linux or a randomly named pipe on Windows. An exclusive startup lock serializes discovery and replacement of stale records. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code for lifecycle commands.
 
 ## Customize Miso
 
 Choose **Customize Miso** in the main menu or run `spawn-miso config`. Press Enter on a size or speed to see presets and **Custom value**. Type a number, use Backspace to edit, and press Enter to save. Enter toggles an interaction. **Restore defaults** asks for confirmation in the menu. Escape cancels an edit or returns to the previous screen.
 
-Each edit is saved immediately. A running overlay keeps the settings it loaded at startup. To apply saved changes, dismiss Miso and summon her again.
+The menu and CLI save each edit before asking the running overlay to reload. Electron processes requests in order and reads the latest validated file for each one. The renderer acknowledges the result. The same mechanism applies to **Restore defaults** and `spawn-miso config reset`.
+
+- **Applied immediately** means the renderer accepted the changes. Walking and running keep their current animation and timing.
+- **Awaiting a safe transition** means a resize is waiting for a press, carry, or fall to finish, or a disabled interaction is finishing its current cycle. The latest saved size wins. Disabling picking up releases a held Miso into a normal fall.
+- **For the next launch** means Miso is away.
+- **Live application could not be confirmed** means the file was saved but the overlay did not acknowledge the update. Check `spawn-miso status` and retry the edit if needed.
 
 | Key | Default | Accepted values |
 | --- | --- | --- |
@@ -91,7 +96,9 @@ The CLI and Electron share a per-user JSON file.
 
 For isolated development, set `MISO_CONFIG_DIR` to an absolute directory before launching the CLI or Electron. The file is created on first use. Missing settings use defaults. Invalid settings produce warnings and use their defaults. The first edit of a malformed or invalid file saves a copy as `config.json.backup-<id>`. Individual edits preserve unfamiliar fields.
 
-Writers take a short-lived `config.json.lock` directory and replace the JSON file atomically. If a crash leaves the lock behind, check that no edits are in progress before removing the empty lock directory.
+Writers take a short-lived `config.json.lock` directory and replace the JSON file atomically. The next writer recovers a marked lock only when the operating system confirms that its owner process is gone. The startup lock in `run/startup.lock` uses the same rule. Lock age alone never triggers recovery.
+
+An empty legacy lock, an interrupted marker creation, or a reused process ID can require manual recovery. Close customization menus and confirm no edits or startup commands are in progress. If a lock contains an owner marker, check the process ID at the beginning of its filename in Activity Monitor or Task Manager. Remove only the abandoned lock directory and its marker, then retry. Keep `config.json` and any backups.
 
 ## Foreground development and checks
 

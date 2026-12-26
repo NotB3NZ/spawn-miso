@@ -181,8 +181,10 @@ class MisoBehavior {
       if (!zoomies) this.grab.runDirection = null;
       if ((previous.dragging && !dragging) || !this.acceptsClicks) this.releaseGrab(false);
     }
-    return (!licking && this.state === "licking") || (!petting && this.state === "petting") ||
-      (!dragging && this.state === "falling") || (!zoomies && this.state === "running");
+    return (previous.licking && !licking && this.state === "licking") ||
+      (previous.petting && !petting && this.state === "petting") ||
+      (previous.dragging && !dragging && this.state === "falling") ||
+      (previous.zoomies && !zoomies && this.state === "running");
   }
 
   private clamp(x: number) {
