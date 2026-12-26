@@ -60,22 +60,31 @@ async function loadSheet() {
 
 async function animateMiso() {
   let cursor: SpritePoint | null = null;
+  let buttons = 0;
   let pose: SpritePose | undefined;
   let interactive = false;
   let previousTime: number | undefined;
   function updateCursor(point: SpritePoint | null) {
     cursor = point;
     if (!pose) return;
-    // Resolve any hover or cycle boundary crossed since the last paint before handling departure.
-    const now = performance.now();
-    if (!inspection && (behavior.state === "investigating" || behavior.state === "licking")) {
-      advanceTo(now);
-    }
-    if (updateHit()) previousTime = now;
+    // Account for elapsed time before applying a stroke or departure between paints.
+    if (!inspection) advanceTo(performance.now());
+    updateHit();
+  }
+
+  function pointerInput(event: PointerEvent) {
+    buttons = event.buttons;
+    updateCursor({ x: event.clientX, y: event.clientY });
   }
 
   if (isOverlay) onOverlayCursor(updateCursor);
-  window.addEventListener("pointermove", event => updateCursor({ x: event.clientX, y: event.clientY }));
+  window.addEventListener("pointermove", pointerInput);
+  window.addEventListener("pointerdown", pointerInput);
+  window.addEventListener("pointerup", pointerInput);
+  window.addEventListener("pointercancel", () => {
+    buttons = 0;
+    updateCursor(null);
+  });
   if (!isOverlay) document.documentElement.addEventListener("pointerleave", () => updateCursor(null));
 
   const atlas = await loadAtlas();
@@ -91,7 +100,7 @@ async function animateMiso() {
   const clocks = Object.fromEntries(animationNames.map(name =>
     [name, createFrameClock(atlas.animations[name])]
   )) as Record<AnimationName, FrameClock>;
-  const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - canvas.clientWidth) / 2);
+  const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - canvas.clientWidth) / 2, masks);
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
   function query(point: SpritePoint | null, pose: SpritePose) {
@@ -102,7 +111,7 @@ async function animateMiso() {
   function updateHit() {
     if (!pose || (!cursor && !interactive && !debug && behavior.eligible)) return false;
     let result = query(cursor, pose);
-    const changed = !inspection && behavior.observe(pose, result);
+    const changed = !inspection && behavior.observe(pose, result, buttons);
     if (changed) {
       // The new pose may have a different silhouette. Use it for routing immediately.
       paint();
@@ -113,8 +122,7 @@ async function animateMiso() {
       interactive = result.hit;
       setMisoInteractive(interactive);
     }
-    debug?.(pose, masks.get(pose.frame)!, result, behavior, inspection);
-    return changed;
+    debug?.(pose, masks.get(pose.frame)!, result, behavior, buttons, inspection);
   }
 
   if (debugHit || debugZones) {
@@ -199,11 +207,13 @@ async function animateMiso() {
     const previousState = behavior.state;
     const previousCycles = behavior.lickCycles;
     const previousPlaying = inspection?.playing;
+    const previousDistance = behavior.stroke.distance;
     if (inspection) inspection.advance(delta);
     else behavior.advance(delta);
     const timersChanged = previousCooldown !== behavior.cooldown || previousState !== behavior.state ||
       previousCycles !== behavior.lickCycles || previousPlaying !== inspection?.playing ||
-      (!inspection && behavior.state === "investigating");
+      previousDistance !== behavior.stroke.distance ||
+      (!inspection && (behavior.state === "investigating" || behavior.state === "petting"));
     return paint() || (debugZones && timersChanged) || (cursor && previousCooldown > 0 && !behavior.cooldown);
   }
 

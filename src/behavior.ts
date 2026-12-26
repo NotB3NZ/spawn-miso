@@ -4,6 +4,7 @@ const behaviorConfig = {
   hoverMs: 400,
   cursorTolerancePx: 4,
   postLickIdleMs: 1200,
+  postPetIdleMs: 1200,
   cooldownMs: 2500,
   maxAdjustmentPx: 24,
   adjustmentDelayMs: 120,
@@ -16,6 +17,8 @@ const behaviorAnimations = {
   investigating: "idle",
   licking: "lick",
   postLickIdle: "idle",
+  petting: "petted",
+  postPetIdle: "idle",
 } as const;
 
 type BehaviorState = keyof typeof behaviorAnimations;
@@ -58,6 +61,9 @@ class MisoBehavior {
   cooldown = 0;
   lickCycles = 0;
   finishingLick = false;
+  readonly stroke = new StrokeTracker();
+  finishingPet = false;
+  private petContact: SpritePose | null = null;
   private direction = 1;
   private left = 0;
   private right = 0;
@@ -68,8 +74,8 @@ class MisoBehavior {
   private readonly bounds;
   private readonly referenceSize;
 
-  constructor(private clocks: Record<AnimationName, FrameClock>, interactions: Interactions | null,
-              public x: number) {
+  constructor(private clocks: Record<AnimationName, FrameClock>, private interactions: Interactions | null,
+              public x: number, private masks?: ReadonlyMap<SpriteFrame, Uint8Array>) {
     this.bounds = interactions?.animations.lick[3]?.tongue ? encounterBounds(interactions) : null;
     this.referenceSize = interactions?.noseProximity.referenceSize ?? 108;
   }
@@ -93,6 +99,12 @@ class MisoBehavior {
 
   get hoverMs() {
     return this.state === "investigating" ? this.elapsed : 0;
+  }
+
+  get canPet() {
+    return !!this.interactions && !this.finishingPet &&
+      (this.state === "walking" || this.state === "idle" ||
+       this.state === "investigating" || this.state === "petting");
   }
 
   private clamp(x: number) {
@@ -159,8 +171,43 @@ class MisoBehavior {
     return { left, right, top, bottom, withinReach };
   }
 
+  private pettingZone(pose: SpritePose, result: AnatomyResult) {
+    const zone = petZone(result.zones);
+    const contact = this.petContact;
+    if (zone || !contact || !this.interactions) return zone;
+
+    // A walking back can move out from under the cursor when Miso sits.
+    // Use the original contact silhouette for stroking only, with the current display transform.
+    const alpha = this.masks?.get(contact.frame);
+    if (!alpha) return null;
+    const pixel = hitTest(result.rendered, { ...pose, frame: contact.frame }, alpha);
+    if (!pixel.hit || !pixel.source) return null;
+    const frame = this.interactions.animations[contact.animation][contact.frameIndex];
+    const zones: Zone[] = [];
+    classifyZones(frame, pixel.source.x, pixel.source.y, zones);
+    return petZone(zones);
+  }
+
+  private observeStroke(pose: SpritePose, result: AnatomyResult, buttons: number) {
+    if (!result.screen || buttons) {
+      if (this.state === "petting") this.finishingPet = true;
+      else this.stroke.reset();
+      return false;
+    }
+    const zone = this.pettingZone(pose, result);
+    const confirmed = this.stroke.observe(result.screen, zone, pose.width / this.referenceSize);
+    if (!confirmed || this.state === "petting") return false;
+    this.encounter = null;
+    this.pendingTurn ||= this.x === this.destination;
+    this.petContact = pose;
+    this.transition("petting");
+    return true;
+  }
+
   // Called for cursor events and pose changes. Return true when the displayed pose must change.
-  observe(pose: SpritePose, result: AnatomyResult) {
+  observe(pose: SpritePose, result: AnatomyResult, buttons = 0) {
+    if (this.canPet && this.observeStroke(pose, result, buttons)) return true;
+    if (this.state === "petting") return false;
     if (this.encounter) {
       const { cursor, resume, resumeElapsed } = this.encounter;
       // Fractional screen coordinates can round an exact 4 px displacement slightly upward.
@@ -209,6 +256,8 @@ class MisoBehavior {
       case "investigating": return behaviorConfig.hoverMs - this.elapsed;
       case "licking": return this.clocks.lick.duration - this.elapsed;
       case "postLickIdle": return behaviorConfig.postLickIdleMs - this.elapsed;
+      case "petting": return this.clocks.petted.duration - this.elapsed;
+      case "postPetIdle": return behaviorConfig.postPetIdleMs - this.elapsed;
     }
   }
 
@@ -220,6 +269,7 @@ class MisoBehavior {
         break;
       case "idle":
       case "postLickIdle":
+      case "postPetIdle":
         this.resumePacing();
         break;
       case "investigating": {
@@ -229,6 +279,7 @@ class MisoBehavior {
           y: verticalError,
         };
         this.encounter = null;
+        this.stroke.reset();
         this.lickCycles = 0;
         this.transition("licking");
         break;
@@ -239,6 +290,16 @@ class MisoBehavior {
         this.finishingLick = false;
         this.cooldown = behaviorConfig.cooldownMs;
         this.transition("postLickIdle");
+        break;
+      case "petting":
+        if (!this.finishingPet) {
+          this.transition("petting");
+          break;
+        }
+        this.petContact = null;
+        this.finishingPet = false;
+        this.stroke.reset();
+        this.transition("postPetIdle");
         break;
     }
   }
@@ -259,6 +320,11 @@ class MisoBehavior {
       const step = Math.min(delta, remaining);
       this.elapsed += step;
       this.cooldown = Math.max(0, this.cooldown - step);
+      this.stroke.advance(step);
+      if (this.stroke.expired) {
+        if (this.state === "petting") this.finishingPet = true;
+        else this.stroke.reset();
+      }
       if (this.state === "walking") {
         this.x += this.direction * behaviorConfig.walkSpeedPxPerSecond * step / 1000;
       } else if (this.encounter) {

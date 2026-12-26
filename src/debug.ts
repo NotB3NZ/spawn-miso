@@ -49,7 +49,7 @@ function createDebugView(interactions: Interactions | null) {
   }
 
   return (pose: SpritePose, alpha: Uint8Array, result: AnatomyResult,
-          behavior: MisoBehavior, inspection?: FrameInspector) => {
+          behavior: MisoBehavior, buttons: number, inspection?: FrameInspector) => {
     if (lastFrame !== pose.frame) {
       context.putImageData(tintFrame(pose, alpha), 0, 0);
       lastFrame = pose.frame;
@@ -98,6 +98,10 @@ function createDebugView(interactions: Interactions | null) {
       const zone = interactions ? result.zone ?? "none" : "annotations unavailable";
       const state = inspection ? `inspection (${behavior.state} frozen)` : behavior.state;
       const eligible = !inspection && behavior.eligible ? "yes" : "no";
+      const stroke = behavior.stroke;
+      const petEligible = !inspection && !buttons && behavior.canPet && petZone(result.zones);
+      const petting = behavior.state === "petting" ? (behavior.finishingPet ? "finishing" : "active") : "inactive";
+      const lastStroke = stroke.lastStrokeMs === null ? "—" : `${Math.floor(stroke.lastStrokeMs)} ms`;
       const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;
       info.style.left = onLeft ? "auto" : "2px";
       info.style.right = onLeft ? "2px" : "auto";
@@ -105,7 +109,9 @@ function createDebugView(interactions: Interactions | null) {
         `nose ${result.noseProximity ? "near" : "far"}  ${distance}  sprite ${coordinates(result.sprite)}\n` +
         `lick ${session}  cycles ${behavior.lickCycles}  in reach ${region?.withinReach ? "yes" : "no"}\n` +
         `cursor − tongue (x, y) ${error ? coordinates(error) + " px" : "—"}\n` +
-        `hover ${Math.floor(behavior.hoverMs)}/${behaviorConfig.hoverMs} ms  cooldown ${Math.ceil(behavior.cooldown)} ms  eligible ${eligible}`;
+        `hover ${Math.floor(behavior.hoverMs)}/${behaviorConfig.hoverMs} ms  cooldown ${Math.ceil(behavior.cooldown)} ms  eligible ${eligible}\n` +
+        `pet ${petting}  eligible ${petEligible ? "yes" : "no"}  last stroke ${lastStroke}\n` +
+        `stroke ${stroke.direction}  ${stroke.distance.toFixed(1)} px  reversals ${stroke.reversals}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +
         `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;

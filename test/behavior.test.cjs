@@ -7,7 +7,7 @@ const atlas = require("../assets/miso-original-sprites.json");
 const interactions = require("../assets/miso-interactions.json");
 
 const browser = vm.createContext({});
-for (const script of ["hit-test", "anatomy", "inspection", "behavior"]) {
+for (const script of ["hit-test", "anatomy", "inspection", "stroke", "behavior"]) {
   vm.runInContext(readFileSync(join(__dirname, "../dist", script + ".js"), "utf8"), browser);
 }
 const MisoBehavior = vm.runInContext("MisoBehavior", browser);
@@ -15,10 +15,14 @@ const clocks = Object.fromEntries(Object.entries(atlas.animations).map(([name, a
   [name, browser.createFrameClock(animation)]
 ));
 const transparent = new Uint8Array(216 * 216);
+const opaque = new Uint8Array(216 * 216).fill(255);
+const masks = new Map(Object.values(atlas.animations).flatMap(animation =>
+  animation.frames.map(frame => [frame, opaque])
+));
 const origin = { x: -200, y: 650 };
 
 function create(x = 100, left = 6, right = 600) {
-  const behavior = new MisoBehavior(clocks, interactions, x);
+  const behavior = new MisoBehavior(clocks, interactions, x, masks);
   behavior.setBounds(left, right);
   return behavior;
 }
@@ -31,10 +35,10 @@ function pose(b, size = 108) {
   };
 }
 
-function observe(b, cursor, size) {
+function observe(b, cursor, size, buttons = 0, alpha = transparent) {
   const current = pose(b, size);
-  const result = browser.queryAnatomy(cursor, current, transparent, interactions, origin);
-  b.observe(current, result);
+  const result = browser.queryAnatomy(cursor, current, alpha, interactions, origin);
+  b.observe(current, result, buttons);
   return result;
 }
 
@@ -384,5 +388,331 @@ test("repeated cycles, departure, cooldown and walking distance agree at 30–14
     assert.equal(b.state, "walking");
     assert.equal(b.cooldown, 0);
     assert.ok(Math.abs(b.x - (107 + (6000 - 3865) * 0.064)) < 1e-6);
+  }
+});
+
+function petPoint(b, x, y, size = 108) {
+  const scale = size / 108;
+  return { x: b.x + (b.facing === "right" ? x : 108 - x) * scale, y: 8.5 + y * scale };
+}
+
+function stroke(b, point, buttons = 0, size = 108) {
+  return observe(b, point, size, buttons, masks.get(pose(b).frame));
+}
+
+function startPetting(b) {
+  const start = petPoint(b, 44, 56);
+  const end = petPoint(b, 53, 56);
+  stroke(b, start);
+  b.advance(60);
+  stroke(b, end);
+  b.advance(60);
+  stroke(b, start);
+  assert.equal(b.state, "petting");
+  assert.equal(b.frameIndex, 0);
+  return [start, end];
+}
+
+test("horizontal back strokes require a deliberate reversal and stop walking in either direction", () => {
+  for (const facing of ["right", "left"]) {
+    const b = create(facing === "right" ? 100 : 600);
+    b.advance(1100);
+    const start = petPoint(b, 40, 56);
+    const end = petPoint(b, 50, 56);
+    assert.equal(stroke(b, start).zone, "back");
+    b.advance(40);
+    stroke(b, end);
+    assert.equal(b.state, "walking");
+    assert.equal(b.stroke.reversals, 0);
+    b.advance(40);
+    stroke(b, start);
+    assert.equal(b.state, "petting");
+    assert.equal(b.animation, "petted");
+    assert.equal(b.facing, facing);
+    assert.equal(b.stroke.direction, facing === "right" ? "left" : "right");
+    assert.equal(b.stroke.reversals, 1);
+    assert.equal(b.stroke.distance, 20);
+    const stopped = b.x;
+    b.advance(250);
+    assert.equal(b.x, stopped);
+    assert.equal(b.frameIndex, 2);
+  }
+});
+
+test("head scratches work on either axis with a smaller, scaled excursion", () => {
+  for (const size of [54, 108, 216]) {
+    for (const axis of ["x", "y"]) {
+      const b = create();
+      const start = petPoint(b, 72, 39, size);
+      const end = { ...start, [axis]: start[axis] + 5 * size / 108 };
+      assert.equal(stroke(b, start, 0, size).zone, "head");
+      stroke(b, end, 0, size);
+      assert.equal(b.state, "idle");
+      stroke(b, start, 0, size);
+      assert.equal(b.state, "petting");
+      assert.equal(b.stroke.direction, axis === "x" ? "left" : "up");
+    }
+    const b = create();
+    const start = petPoint(b, 44, 56, size);
+    stroke(b, start, 0, size);
+    stroke(b, petPoint(b, 51, 56, size), 0, size);
+    stroke(b, start, 0, size);
+    assert.equal(b.state, "idle");
+    stroke(b, petPoint(b, 52, 56, size), 0, size);
+    stroke(b, start, 0, size);
+    assert.equal(b.state, "petting");
+  }
+});
+
+test("a vertical back pass, a one-way sweep, and repeated jitter cannot trigger petting", () => {
+  for (const path of [
+    [[48, 51], [48, 63], [48, 51]],
+    [[40, 61], [44, 57], [48, 55], [52, 55], [56, 55]],
+    [[70, 42], [72, 42], [70, 42], [68, 42], [70, 42]],
+    [[45, 56], [47, 56], [44, 56], [48, 56]],
+  ]) {
+    const b = create();
+    for (let i = 0; i < 10; i++) {
+      for (const [x, y] of path) {
+        stroke(b, petPoint(b, x, y));
+        b.advance(15);
+        assert.equal(b.state, "idle");
+      }
+      stroke(b, null);
+    }
+  }
+});
+
+test("a stroke must reverse within 900 ms and cannot start on transparent or non-pettable pixels", () => {
+  for (const delay of [900, 901]) {
+    const b = create();
+    const start = petPoint(b, 44, 56);
+    stroke(b, start);
+    b.advance(400);
+    stroke(b, petPoint(b, 54, 56));
+    b.advance(delay - 400);
+    stroke(b, start);
+    assert.equal(b.state, delay === 900 ? "petting" : "idle");
+  }
+  const b = create();
+  for (const [x, y] of [[44, 56], [54, 56], [44, 56]]) {
+    observe(b, petPoint(b, x, y));
+  }
+  assert.equal(b.state, "idle");
+  for (const [x, y] of [[50, 78], [60, 78], [50, 78], [18, 90], [28, 90], [18, 90]]) {
+    stroke(b, petPoint(b, x, y));
+  }
+  assert.equal(b.state, "idle");
+});
+
+test("clicking and held movement clear partial strokes and cannot initiate petting", () => {
+  const b = create();
+  const start = petPoint(b, 44, 56);
+  const end = petPoint(b, 54, 56);
+  stroke(b, start);
+  stroke(b, end);
+  stroke(b, end, 1);
+  stroke(b, start, 1);
+  stroke(b, end, 1);
+  stroke(b, start, 1);
+  stroke(b, start);
+  assert.equal(b.state, "idle");
+  assert.equal(b.stroke.reversals, 0);
+  stroke(b, end);
+  stroke(b, start);
+  assert.equal(b.state, "petting");
+  stroke(b, start, 1);
+  assert.equal(b.finishingPet, true);
+  b.advance(865);
+  assert.equal(b.state, "postPetIdle");
+});
+
+test("a stationary pointer never generates strokes while idle or walking underneath it", () => {
+  const b = create();
+  const stationary = petPoint(b, 73, 41);
+  for (let i = 0; i < 65; i++) {
+    stroke(b, stationary);
+    b.advance(16);
+    assert.equal(b.state, "idle");
+  }
+  b.advance(60);
+  const cursor = petPoint(b, 80, 52);
+  const zones = new Set();
+  for (let i = 0; i < 120; i++) {
+    zones.add(stroke(b, cursor).zone);
+    b.advance(16);
+    assert.notEqual(b.state, "petting");
+    assert.equal(b.stroke.reversals, 0);
+  }
+  assert.ok(zones.has("head") && zones.has("back"));
+});
+
+test("continuous strokes keep every original frame duration and never restart the cycle", () => {
+  const b = create();
+  const points = startPetting(b);
+  const stopped = b.x;
+  assert.equal(clocks.petted.loop, false);
+  assert.equal(clocks.petted.duration, 865);
+  for (let cycle = 0; cycle < 100; cycle++) {
+    for (const [index, frame] of atlas.animations.petted.frames.entries()) {
+      assert.equal(b.state, "petting");
+      assert.equal(b.frameIndex, index);
+      assert.equal(b.x, stopped);
+      const elapsed = b.elapsed;
+      stroke(b, points[(index + 1) % 2]);
+      assert.equal(b.elapsed, elapsed);
+      assert.equal(b.stroke.lastStrokeMs, 0);
+      b.advance(frame.durationMs - 1);
+      assert.equal(b.frameIndex, index);
+      b.advance(1);
+    }
+  }
+  assert.equal(b.elapsed, 0);
+  assert.equal(b.stroke.reversals, 601);
+  assert.equal(b.cooldown, 0);
+});
+
+test("a stationary cursor times out, finishes the current cycle, then rests exactly 1,200 ms", () => {
+  const b = create();
+  const [start, end] = startPetting(b);
+  const x = b.x;
+  b.advance(200);
+  stroke(b, end);
+  b.advance(665);
+  assert.equal(b.frameIndex, 0);
+  assert.equal(b.stroke.lastStrokeMs, 665);
+  b.advance(135);
+  stroke(b, end);
+  assert.equal(b.finishingPet, false);
+  b.advance(1);
+  assert.equal(b.finishingPet, true);
+  stroke(b, start);
+  b.advance(728);
+  assert.equal(b.state, "petting");
+  assert.equal(b.frameIndex, 5);
+  b.advance(1);
+  assert.equal(b.state, "postPetIdle");
+  assert.equal(b.animation, "idle");
+  assert.equal(b.cooldown, 0);
+  b.advance(1199);
+  assert.equal(b.x, x);
+  assert.equal(b.state, "postPetIdle");
+  b.advance(1);
+  assert.equal(b.state, "walking");
+  b.advance(250);
+  assert.equal(b.x, x + 16);
+});
+
+test("brief excursions preserve the stroke, but a sustained departure completes the last cycle", () => {
+  const b = create();
+  const [start, end] = startPetting(b);
+  b.advance(150);
+  const outside = petPoint(b, 50, 80);
+  stroke(b, outside);
+  b.advance(100);
+  stroke(b, end);
+  assert.equal(b.stroke.lastStrokeMs, 0);
+  assert.equal(b.finishingPet, false);
+  b.advance(100);
+  stroke(b, outside);
+  b.advance(160);
+  assert.equal(b.finishingPet, true);
+  stroke(b, start);
+  b.advance(354);
+  assert.equal(b.state, "petting");
+  b.advance(1);
+  assert.equal(b.state, "postPetIdle");
+  const left = create();
+  startPetting(left);
+  left.advance(725);
+  stroke(left, null);
+  left.advance(140);
+  assert.equal(left.state, "postPetIdle");
+});
+
+test("the original walking back remains strokeable after sitting without changing live hit detection", () => {
+  const b = create();
+  b.advance(1100);
+  const start = petPoint(b, 28, 56);
+  const end = petPoint(b, 37, 56);
+  stroke(b, start);
+  stroke(b, end);
+  stroke(b, start);
+  assert.equal(b.state, "petting");
+  for (let i = 0; i < 12; i++) {
+    b.advance(150);
+    const result = stroke(b, i % 2 ? start : end);
+    if (i === 0) assert.equal(result.zones.includes("back"), false);
+    assert.equal(b.stroke.lastStrokeMs, 0);
+    assert.equal(b.state, "petting");
+  }
+});
+
+test("a confirmed scratch supersedes an investigation, and petting prevents licking", () => {
+  const b = create();
+  const nose = inFront(b, 0);
+  stroke(b, { ...nose, x: nose.x - 5 });
+  stroke(b, nose);
+  assert.equal(b.state, "investigating");
+  b.advance(100);
+  stroke(b, { ...nose, x: nose.x - 3 });
+  assert.equal(b.state, "petting");
+  assert.equal(b.hoverMs, 0);
+  assert.equal(b.eligible, false);
+  stroke(b, inFront(b));
+  b.advance(400);
+  assert.equal(b.state, "petting");
+  assert.equal(b.animation, "petted");
+});
+
+test("active licking finishes before petting and its cooldown does not block a new stroke", () => {
+  const b = create();
+  const cursor = inFront(b);
+  stroke(b, cursor);
+  b.advance(400);
+  const start = petPoint(b, 44, 56);
+  const end = petPoint(b, 54, 56);
+  for (const point of [start, end, start]) stroke(b, point);
+  assert.equal(b.state, "licking");
+  assert.equal(b.finishingLick, true);
+  assert.equal(b.stroke.reversals, 0);
+  b.advance(755 + 1200);
+  assert.equal(b.state, "walking");
+  assert.equal(b.cooldown, 1300);
+  startPetting(b);
+  assert.equal(b.cooldown, 1180);
+  b.advance(865);
+  assert.equal(b.state, "postPetIdle");
+  assert.equal(b.cooldown, 315);
+});
+
+test("stroke timing and full-cycle completion agree from 30 to 144 Hz", () => {
+  for (const hz of [30, 60, 90, 120, 144]) {
+    const b = create();
+    const points = startPetting(b);
+    let last = 0;
+    let next = 200;
+    let index = 1;
+    for (let i = 1; i <= hz * 5; i++) {
+      const now = i * 1000 / hz;
+      if (now >= next && next <= 2000) {
+        b.advance(next - last);
+        stroke(b, points[index++ % 2]);
+        last = next;
+        next += 200;
+      }
+      b.advance(now - last);
+      last = now;
+      if (now < 3460) {
+        assert.equal(b.state, "petting");
+        assert.equal(b.frameIndex, clocks.petted.indexAt(now % 865));
+        assert.equal(b.x, 100);
+      } else if (now < 4660) {
+        assert.equal(b.state, "postPetIdle");
+      } else {
+        assert.equal(b.state, "walking");
+      }
+    }
+    assert.ok(Math.abs(b.x - (100 + 340 * 0.064)) < 1e-7);
   }
 });
