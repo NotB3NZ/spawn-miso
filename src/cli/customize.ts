@@ -2,7 +2,9 @@ import type { Key } from "node:readline";
 import { resetPreferences, setPreference } from "../config";
 import { numericSettings, type NumericKey, type InteractionKey, type Preferences } from "../preferences";
 
-export const savedMessage = "Saved. Changes take effect the next time Miso is summoned.";
+export function savedMessage(reset: boolean) {
+  return (reset ? "Defaults restored." : "Saved.") + " Changes take effect the next time Miso is summoned.";
+}
 const presets: Record<NumericKey, [string, number][]> = {
   size: [["Small", 72], ["Medium", 108], ["Large", 144], ["Extra large", 216]],
   walkingSpeed: [["Slow", 32], ["Normal", 64], ["Brisk", 96], ["Fast", 160]],
@@ -87,7 +89,7 @@ export class Customize {
       this.preferences = result.preferences;
       this.warnings = result.warnings;
       this.screen = "list";
-      this.message = savedMessage;
+      this.message = savedMessage(key === undefined);
     } catch (error) {
       this.message = (error as Error).message;
     }
@@ -103,7 +105,7 @@ export class Customize {
     } else if (this.screen === "number") {
       if (name === "backspace") this.input = this.input.slice(0, -1);
       else if (name === "return") return this.save(numbers[this.selected][0], this.input);
-      else if (/^[0-9.]$/.test(input) && this.input.length < 16) this.input += input;
+      else if (/^[ -~]$/.test(input) && this.input.length < 16) this.input += input;
     } else if (name === "up" || name === "down" || name === "left" || name === "right") {
       const step = name === "up" || name === "left" ? -1 : 1;
       if (this.screen === "list") this.selected = (this.selected + step + back + 1) % (back + 1);

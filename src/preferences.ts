@@ -43,7 +43,7 @@ export function parseChange(key: string, input: string): Change {
     const value = input === "true" ? true : input === "false" ? false : undefined;
     return { interaction, value: validateToggle(interaction, value) };
   }
-  throw new Error(`Unknown setting "${key}". Use size, walkingSpeed, runningSpeed, or interactions.{licking,petting,dragging,zoomies}.`);
+  throw new Error(`Unknown setting ${JSON.stringify(key)}. Run spawn-miso --help for supported keys.`);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -63,7 +63,7 @@ export function validatePreferences(input: unknown) {
   for (const key of Object.keys(fields)) {
     if (key === "interactions") continue;
     if (!Object.hasOwn(numericSettings, key)) {
-      warnings.push(`Unknown setting "${key}" ignored.`);
+      warnings.push(`Unknown setting ${JSON.stringify(key)} ignored.`);
       continue;
     }
     const setting = key as NumericKey;
@@ -76,7 +76,7 @@ export function validatePreferences(input: unknown) {
   for (const key of Object.keys(toggles)) {
     const interaction = interactionKeys.find(name => name === key);
     if (!interaction) {
-      warnings.push(`Unknown setting "interactions.${key}" ignored.`);
+      warnings.push(`Unknown setting ${JSON.stringify("interactions." + key)} ignored.`);
       continue;
     }
     try {

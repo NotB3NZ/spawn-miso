@@ -69,8 +69,13 @@ export async function menu(version: string, commands: string[][], directConfig =
       lines.push(style(amber, items[selected]), "");
       if (selected === 3) {
         for (const [name, description] of commands) {
-          if (width >= 37 + description.length) lines.push(style(amber, name.padEnd(37)) + description);
-          else lines.push(...wrap(name, width).map(line => style(amber, line)), ...wrap(description, width - 2).map(line => "  " + line));
+          const padding = width >= 76 ? 37 : name.length + 2;
+          if (width >= padding + description.length) {
+            lines.push(style(amber, name.padEnd(padding)) + description);
+          } else {
+            lines.push(...wrap(name, width).map(line => style(amber, line)));
+            lines.push(...wrap(description, width - 2).map(line => "  " + line));
+          }
         }
       } else {
         lines.push(...wrap(about, width));

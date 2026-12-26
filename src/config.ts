@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { defaults, parseChange, validatePreferences, type Change } from "./preferences";
 
@@ -54,7 +54,7 @@ async function write(path: string, data: object) {
 // Hold the lock across the entire read-modify-write, including first-run initialization.
 async function update(path: string, change?: Change | "reset") {
   const lock = path + ".lock";
-  await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = performance.now() + 5000;
   for (;;) {
     try {
