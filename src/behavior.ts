@@ -133,10 +133,11 @@ class MisoBehavior {
   }
 
   get movementSpeed() {
+    if (this.state === "falling") return this.velocity;
     if (this.pendingGrab || this.left === this.right) return 0;
     if (this.state === "running") return behaviorConfig.runSpeedPxPerSecond;
     if (this.state === "walking") return behaviorConfig.walkSpeedPxPerSecond;
-    return this.velocity;
+    return 0;
   }
 
   get canQuickClick() {
@@ -162,7 +163,7 @@ class MisoBehavior {
     if (this.state === "walking" && (left === right || this.x === this.destination)) {
       this.transition("idle");
     }
-    if (this.state === "running" && left !== right && this.x === this.destination) this.direction *= -1;
+    if (this.state === "running") this.faceInwardAtEdge();
   }
 
   setSurface(origin: SpritePoint, size: number, floorTop: number, heldBottom = floorTop) {
@@ -178,7 +179,7 @@ class MisoBehavior {
   }
 
   beginGrab(pose: SpritePose, result: AnatomyResult) {
-    if (this.grab || this.state === "falling" || !result.hit || !result.screen || !result.sprite || !result.local) return false;
+    if (this.grab || this.airborne || !result.hit || !result.screen || !result.sprite || !result.local) return false;
     this.stroke.reset();
     if (this.state === "petting") this.finishingPet = true;
     if (this.encounter) {
@@ -230,27 +231,24 @@ class MisoBehavior {
     const grab = this.grab;
     if (!grab) return;
     this.grab = null;
-    if (this.state !== "held") {
-      if (!completed) {
-        this.lastGesture = "cancelled";
-      } else if (grab.pressMs > grabConfig.quickClickMs) {
-        this.lastGesture = "long hold";
-      } else {
-        this.lastGesture = "quick click";
-        // A press that began during a run cannot restart it, even if it ended during the press.
-        if (grab.runDirection !== null) {
-          this.interruptInteraction();
-          this.direction = grab.runDirection;
-          if (this.left !== this.right && this.x === this.destination) this.direction *= -1;
-          this.transition("running");
-        }
-      }
-      return;
+    if (this.state === "held") {
+      this.lastGesture = "drag";
+      this.velocity = 0;
+      if (this.y >= this.floorTop) this.land();
+      else this.transition("falling", this.elapsed);
+    } else if (!completed) {
+      this.lastGesture = "cancelled";
+    } else if (grab.pressMs > grabConfig.quickClickMs) {
+      this.lastGesture = "long hold";
+    } else {
+      this.lastGesture = "quick click";
+      // A press that began during a run cannot restart it, even if it ended during the press.
+      if (grab.runDirection === null) return;
+      this.interruptInteraction();
+      this.direction = grab.runDirection;
+      this.faceInwardAtEdge();
+      this.transition("running");
     }
-    this.lastGesture = "drag";
-    this.velocity = 0;
-    if (this.y >= this.floorTop) this.land();
-    else this.transition("falling", this.elapsed);
   }
 
   private land() {
@@ -263,6 +261,10 @@ class MisoBehavior {
     return this.direction === 1 ? this.right : this.left;
   }
 
+  private faceInwardAtEdge() {
+    if (this.left !== this.right && this.x === this.destination) this.direction *= -1;
+  }
+
   private run(distance: number) {
     // Unfold the two directions into one round trip, then reflect at the edges.
     // This also handles several turns in a single frame without resetting the animation.
@@ -270,7 +272,10 @@ class MisoBehavior {
     if (span <= 0 || distance === 0) return;
     const offset = this.x - this.left;
     const phase = this.direction === 1 ? offset : 2 * span - offset;
-    const next = (phase + distance) % (2 * span);
+    const progress = (phase + distance) % (2 * span);
+    // Snap rounding errors at an exact turn so the sprite faces inward on that frame.
+    const edge = Math.round(progress / span) * span;
+    const next = Math.abs(progress - edge) < Math.min(1e-7, span / 4) ? edge % (2 * span) : progress;
     this.direction = next < span ? 1 : -1;
     this.x = this.left + (this.direction === 1 ? next : 2 * span - next);
   }

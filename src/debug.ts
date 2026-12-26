@@ -108,6 +108,7 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
       const floor = area.y + behavior.floorTop + floorY * pose.height / canvas.height;
       const quick = !inspection && behavior.canQuickClick && (behavior.pendingGrab || (!buttons && result.hit));
       const run = behavior.state === "running" ? `${behavior.facing} ${Math.ceil(behavior.runRemainingMs)} ms` : "—";
+      const speed = inspection ? 0 : behavior.movementSpeed;
       const onLeft = isOverlay && pose.left + pose.width / 2 < window.innerWidth / 2;
       const abovePanel = !isOverlay && !inspection && pose.top < info.offsetHeight;
       info.style.left = onLeft ? "auto" : "2px";
@@ -127,7 +128,7 @@ function createDebugView(interactions: Interactions | null, floorY: number) {
         `anchor ${coordinates(anchor ?? null)}  cursor − grab ${coordinates(offset)}\n` +
         `gesture ${behavior.lastGesture}  quick ${quick ? "yes" : "no"}  run ${run}\n` +
         `screen ${coordinates({ x: area.x + pose.left, y: area.y + pose.top })}  ` +
-        `speed ${behavior.movementSpeed.toFixed(0)} px/s  floor ${floor.toFixed(1)}`;
+        `speed ${speed.toFixed(0)} px/s  floor ${floor.toFixed(1)}`;
     } else {
       info.textContent = `${title}  ${hit}\n` +
         `local ${coordinates(result.local)}  source ${coordinates(result.source)}`;

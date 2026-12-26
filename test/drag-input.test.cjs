@@ -81,6 +81,61 @@ test("the renderer captures only primary presses on opaque pixels and keeps a cl
   assert.deepEqual(routes.at(-1), { hit: true, capture: false, airborne: false });
 });
 
+test("only a matching primary release starts a run, even if a DOM click follows it", async () => {
+  const { pointer, window, canvas, routes, tick } = await overlay();
+  const start = canvas.style.transform;
+  window.dispatchEvent(new Event("click"));
+  pointer("pointerup", 260, 80, 0);
+  tick(100);
+  assert.equal(canvas.style.transform, start);
+  pointer("pointerdown", 260, 80);
+  tick(300);
+  pointer("pointerup", 262, 81, 0);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.some(route => route.airborne), false);
+  tick(100);
+  assert.equal(canvas.style.transform, "translateX(265.2px) scaleX(1)");
+  window.dispatchEvent(new Event("click"));
+  tick(1400);
+  assert.equal(canvas.style.transform, "translateX(438px) scaleX(-1)");
+  tick(1000);
+  assert.equal(canvas.style.transform, "translateX(438px) scaleX(-1)");
+});
+
+test("forced releases during a short press cannot trigger running", async () => {
+  for (const cause of ["lost", "no buttons", "cancel", "blur", "unresponsive", "wrong button", "lost before up"]) {
+    const { pointer, canvas, window, tick, interrupt } = await overlay();
+    const start = canvas.style.transform;
+    pointer("pointerdown", 300, 55);
+    tick(80);
+    if (cause === "lost") {
+      canvas.releasePointerCapture(1);
+      canvas.dispatchEvent(Object.assign(new Event("lostpointercapture"), { pointerId: 1 }));
+    } else if (cause === "no buttons") pointer("pointermove", 300, 55, 0);
+    else if (cause === "cancel") pointer("pointercancel", 300, 55, 0);
+    else if (cause === "blur") window.dispatchEvent(new Event("blur"));
+    else if (cause === "unresponsive") interrupt();
+    else if (cause === "wrong button") pointer("pointerup", 300, 55, 0, 2);
+    else canvas.releasePointerCapture(1);
+    pointer("pointerup", 300, 55, 0);
+    tick(100);
+    assert.equal(canvas.hasPointerCapture(1), false, cause);
+    assert.equal(canvas.style.transform, start, cause);
+  }
+});
+
+test("a release at the drag threshold still starts a drop when no move was delivered", async () => {
+  const { pointer, canvas, routes, tick } = await overlay();
+  pointer("pointerdown", 300, 55);
+  tick(100);
+  pointer("pointerup", 303, 51, 0);
+  assert.equal(canvas.hasPointerCapture(1), false);
+  assert.equal(routes.at(-1).airborne, true);
+  tick(500);
+  assert.equal(routes.at(-1).airborne, false);
+  assert.equal(canvas.style.transform, "translateX(249px) scaleX(1)");
+});
+
 test("screen-space movement survives expansion and release restores click-through before landing", async () => {
   const { pointer, canvas, routes, tick, onBounds } = await overlay();
   pointer("pointerdown", 300, 55);
