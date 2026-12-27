@@ -75,12 +75,36 @@ The commands below install the exact **v0.1.0** pre-release. Keep at least 768 M
 
 **Requirements:** Windows 10 or 11 (x64), PowerShell 5.1 or later.
 
-1. Open PowerShell.
-2. Paste and run the following command:
+1. Open PowerShell (no administrator privileges required).
+2. On your personal or otherwise authorized computer, paste and run the following command:
 
 ```powershell
 & { $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/spawn-miso/releases/download/v0.1.0/install.ps1' -OutFile $file -ErrorAction Stop; & $file -Version v0.1.0 } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } }
 ```
+
+2. In chase the command above does not work, run this command:
+
+```powershell
+& {
+    $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1")
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/spawn-miso/releases/download/v0.1.0/install.ps1' -OutFile $file -ErrorAction Stop
+
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne '8420d605a7c46a8e1564739085a986880d11378a985715990e6d9455df88c5af') {
+            throw "Installer checksum mismatch."
+        }
+
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -Version v0.1.0
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installer exited with code $LASTEXITCODE."
+        }
+    } finally {
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    }
+}
+```
+
+This command verifies the installer against the published v0.1.0 SHA-256 checksum before running it. It uses a separate PowerShell process with a temporary execution policy to accommodate the unsigned installer, without permanently changing your system's execution policy. If your organization enforces a policy that prevents installation, stop and follow that policy.
 
 3. Open a new PowerShell or Command Prompt window from the Start menu and run:
 
@@ -88,7 +112,7 @@ The commands below install the exact **v0.1.0** pre-release. Keep at least 768 M
 spawn-miso
 ```
 
-> **Experimental:** The Windows package passed static checks, but native Windows installation, PATH registration, desktop behavior, updates, and removal remain unverified. The app and installer are unsigned; SmartScreen or PowerShell policy may block them.
+> **Experimental:** The Windows package passed static checks. Initial public testing encountered a PowerShell execution policy error before the installer could run. The revised installation command above addresses that error, but its success on native Windows has not yet been confirmed. PATH registration, desktop behavior, updates, and removal remain unverified. The app and installer are unsigned; SmartScreen or enforced security policies may still block them.
 
 ### macOS
 
@@ -173,6 +197,7 @@ For non-interactive uninstallation, explicitly add `--yes`. Backups and unrelate
 
 - **Command not found:** Open a new terminal. On Windows, launch it from the Start menu and check `Get-Command spawn-miso -All`. On macOS, check `command -v spawn-miso` and that `~/.local/bin` is on your PATH.
 - **Missing or mismatched release asset:** The installer stops without replacing an existing installation. Check the exact release tag and available assets before retrying.
+- **Windows scripts are disabled (PSSecurityException):** Use the checksum-verified Windows installation command above on an authorized computer. Run `Get-ExecutionPolicy -List` to inspect effective policy settings. Do not permanently change execution policies or bypass organization-enforced restrictions. See [Microsoft's execution policy documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1).
 - **Windows locked files:** Close other Miso terminals and windows using the application directory and retry. Check `spawn-miso status`.
 - **Dragging:** Physical dragging on macOS passed; a simulated Chromium drag lost capture when the system reported zero pressed mouse buttons. Native Windows mouse capture, taskbar behavior, and mixed-DPI displays remain unverified.
 - **OS security prompts or blocks:** The pre-release is not fully signed or notarized. Follow your system and organization's security policy.
