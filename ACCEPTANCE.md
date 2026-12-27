@@ -1,35 +1,38 @@
 # Miso Spawn v0.1.0 • Milestone 4.6 acceptance report
 
-**27 December 2026. Publication on hold.** The build, type checks, 119 tests and three archive checks passed. Both local macOS apps launched from the CLI and both failed Gatekeeper assessment. Native Windows execution, physical mouse and display checks, and trusted signing remain open. The release workflow was reviewed locally.
+**27 December 2026. Initial testing pre-release.** The build, type checks, 121 tests and three archive checks passed. The release is distributed through [GitHub Releases](https://github.com/NotB3NZ/spawn-miso/releases/tag/v0.1.0) only. macOS 13 or later is supported on Apple Silicon and Intel. Windows 10 or 11 x64 is experimental. Native Windows execution remains unverified. macOS notarization and Windows signing are deferred for this pre-release.
 
 The test host was an Apple Silicon Mac running macOS 26.5.2 (25F84). The primary display was 1470 × 956 logical pixels at 2× scale. The visible work area was 1470 × 860 with a top offset of 33 and bottom inset of 63. The Intel package ran through Rosetta on this Mac. The host had a pre-existing Miso profile and an Intel app running from the extracted release folder at the start.
 
 The installers ran as the logged-in user without elevation. Fresh temporary homes isolated shell files, preferences, sockets and Electron profiles. The personal configuration SHA-256 matched before and after testing. The original extracted Intel folder remains at `release/Miso Spawn-darwin-x64` because it was in use at the start. Use the rebuilt ZIP or `release/acceptance/Miso Spawn-darwin-x64` for the candidate.
 
-**Evidence.** Native CLI checks used the packaged executable and a new zsh process. The TUI used a pseudo-terminal with scripted keys. Desktop simulation used an isolated Electron 45.8.2 test app with the compiled application, original sprites and an external test harness. Chromium mouse events, simulated cursor samples and a separate DOM capture simulation are identified below. The harness stayed outside the release. System-wide mouse injection and screen capture were unavailable. No hand-operated observations were recorded.
+**Evidence.** Native CLI checks used the packaged executable and a new zsh process. The TUI used a pseudo-terminal with scripted keys. Desktop simulation used an isolated Electron 45.8.2 test app with the compiled application, original sprites and an external test harness. Chromium mouse events, simulated cursor samples and a separate DOM capture simulation are identified below. The harness stayed outside the release. The user separately tested physical dragging on macOS and reported no premature release.
 
 ## Build and archive integrity
 
-The original three archives matched their manifest. Application changes required rebuilding all three targets. The following SHA-256 values identify the local review assets in `release/`.
+The original three archives matched their manifest. The tagged installers required rebuilding all three targets. The following SHA-256 values identify the pre-release archives in `release/`.
 
 | Archive | SHA-256 |
 | --- | --- |
-| `miso-spawn-0.1.0-darwin-arm64.zip` | 466ab8082b72556654fcb717223a716baa5508ae6fd168c66dc004e5ab8fbf30 |
-| `miso-spawn-0.1.0-darwin-x64.zip` | 383970e18035c6c3a6360b915a56440c2ff40828d1ecb8558df62470a4a150aa |
-| `miso-spawn-0.1.0-win32-x64.zip` | 13413a3fe5b640642314322793c843918c446017ae4ee85e56c355c7b7a11153 |
+| `miso-spawn-0.1.0-darwin-arm64.zip` | 254f64007b27ee90eaf5b17a67c961eacef9204d29a4ac9eb53d0fd0b388f8be |
+| `miso-spawn-0.1.0-darwin-x64.zip` | dc4818a7e3d34bea49395fc1123bf9d72d1dbf7c0ffed4f943153fd1a38b0fd1 |
+| `miso-spawn-0.1.0-win32-x64.zip` | 50f67e31da82ffb50b2463356ceba126de41b1601e7d518d59abbe2b17a802b5 |
 
 | Test case | Platform and method | Expected behavior | Observed behavior | Status |
 | --- | --- | --- | --- | --- |
 | Build and type checking | macOS, automated | TypeScript compiles and checks cleanly | `npm run build` and `npm run typecheck` succeeded with Node 24.24.0 | Pass |
-| Complete suite | macOS, automated | All tests pass | `npm test` passed 119 of 119, up from 116. Local socket tests ran with access to their temporary sockets | Pass |
-| Release preparation | All targets, automated | Stable v0.1.0 and three matching ZIPs | `npm run release:prepare -- v0.1.0` produced the manifest and copied both installers. `shasum -a 256 -c SHA256SUMS` passed all three | Pass |
+| Complete suite | macOS, automated | All tests pass | `npm test` passed 121 of 121. The two new tests cover explicit pre-release selection and an absent stable release | Pass |
+| Release preparation | All targets, automated | Pre-release v0.1.0 and three matching ZIPs | `npm run release:prepare -- v0.1.0 --prerelease` produced the manifest and copied both installers. `shasum -a 256 -c SHA256SUMS` passed all three | Pass |
 | Archive layout | All targets, static | Safe paths and intact files | All ZIP CRCs passed. One expected top-level folder per package. Windows paths and attributes passed a static check against the installer rules | Pass |
 | Version and identity | All targets, static | 0.1.0 and `com.misospawn.desktop` | All manifests matched. Mac bundle versions and Windows PE product and file versions matched. Mac minimum OS is 13.0 | Pass |
 | Architecture | Both Macs, static | Matching app, Node and Electron framework | Mach-O arm64 and x86_64 headers matched their respective targets | Pass |
 | Architecture | Windows, static | x64 GUI app and console runtime | Both PE headers identified AMD64. The application is a GUI executable and Node is a console executable | Pass |
 | Runtime contents | All targets, static | Bundled Electron 45.8.2 and Node 24.24.0 with licenses | Electron version files, cached distribution hashes, framework helpers or Windows DLLs, resources, locales and licenses checked. Both Mac CLIs reported their architecture and version. Windows Node version came from PE metadata | Pass |
 | App contents | All targets, static | Complete compiled app and unchanged sprites | All 20 production JavaScript files, CLI entry point, HTML, PNG, atlas and interaction metadata matched source or build output byte for byte. The original PNG SHA-256 was `c039fd54f193ad81de2fc998f7c90978d8832e8f53acfa5d85c2a27d913bfab1` | Pass |
-| Installer names and layout | All targets, static and macOS CLI | Exact stable tag, file names and launchers | Fixture was stable v0.1.0. Both standalone scripts matched the packaged copies. The Mac installer selected the expected ZIP. The Windows target and launcher paths matched the archive | Pass |
+| Installer names and layout | All targets, static and macOS CLI | Exact published tag, file names and launchers | The v0.1.0 pre-release fixture selected the correct Mac ZIP. Both standalone scripts matched their packaged copies. Windows target and launcher paths matched the archive | Pass |
+| Explicit selection | macOS, native CLI | Install a tagged pre-release and launch from a new terminal | `install.sh --version v0.1.0` installed the rebuilt package. A fresh zsh found `spawn-miso`, started the overlay, applied a live size change, stopped and uninstalled | Pass |
+| Explicit selection | PowerShell 7.7.1 on macOS, simulated Windows launcher | Select the requested pre-release, reject drafts and mismatched tags, verify the package | The PowerShell parser and selection checks passed. The script checked the hash, extracted the Windows ZIP and verified the inventory with the launcher version mocked | Pass |
+| No stable release | macOS, automated | An update with no stable release keeps the installed version | A simulated 404 returned success with an explanatory message. A missing requested tag and a service failure remained errors | Pass |
 | Release workflow | Local review | Reviewable artifacts with no publication step | Manual workflow uses read-only repository access, checks the tag, builds on Mac and Windows, and assembles three ZIPs, a manifest and two scripts on Linux. Hosted execution remains unverified | Pass |
 | Instructions | Local review | Document supported platforms, usage and limitations | README and RELEASE cover macOS 13+, Windows 10/11 x64, CLI commands and settings, local testing, primary-display scope and signing. Windows transfer steps are separate | Pass |
 
@@ -75,7 +78,8 @@ The original three archives matched their manifest. Application changes required
 | Pick-up and release | Apple Silicon, simulated DOM input and capture | Pick up from different regions, fall and land | Body, head, tail, paws and back all entered held frames. Releases at five heights produced descending motion, idle landing and strip restoration | Pass |
 | Long stationary hold | Apple Silicon, simulated DOM input and capture | Remain held for over one minute and defer resizing | Held for 62.131 seconds with all six held frames. Size 108 remained until landing, then the requested 216 applied | Pass |
 | Pointer capture across expansion | Apple Silicon, simulated Chromium input | Maintain actual capture through window resize | Capture began, then a system mouse move with zero buttons caused lost capture during expansion. The simulator could not keep the physical button down | Fail |
-| Physical capture and click-through | macOS, hand-operated | Keep capture through expansion and restore pass-through on release | No physical button test. The DOM simulation restored the routing flag on release | Unverified |
+| Physical dragging | macOS, user-operated mouse | Keep Miso held until the button is released | The user reported no premature release while dragging | Pass |
+| Physical click-through | macOS, hand-operated | Restore pass-through after release | The DOM simulation restored the routing flag. Physical pass-through remains unverified | Unverified |
 | File drag | Apple Silicon, simulated Chromium input | Yield input when a file enters and restore hit testing afterwards | A temporary text file triggered drag entry. The overlay yielded and restored hit testing on later movement. Native drop delivery remains open | Pass |
 | Outside press | Automated renderer input | A button held outside the sprite must pass through | Simulated outside presses stayed click-through until release or departure | Pass |
 | Text selection, window resize, file drop and outside holds | macOS, hand-operated | The underlying app retains the gesture | No physical interaction with the underlying apps was observed | Unverified |
@@ -99,7 +103,7 @@ The Windows package was built on macOS. No Windows x64 desktop was available. Us
 
 ## Pointer capture follow-up
 
-The follow-up session ran on the same Apple Silicon Mac. The Windows x64 desktop remained unavailable. Both transfer ZIPs passed checksum and CRC checks, and the PowerShell installer matched the guide hash. The 0.1.0 ZIP contained the expected x64 executables, launcher and manager. The compiled main and renderer files matched the local build. Type checking and all 119 automated tests passed again.
+The simulation ran on the same Apple Silicon Mac. The Windows x64 desktop remained unavailable. The physical macOS observation is recorded separately from the automated and simulated checks.
 
 | Test case | Platform and method | Expected behavior | Observed behavior | Status |
 | --- | --- | --- | --- | --- |
@@ -108,7 +112,7 @@ The follow-up session ran on the same Apple Silicon Mac. The Windows x64 desktop
 | Fixed-bounds control | macOS, same simulated input with the test harness suppressing the native resize | Keep capture until release | Capture survived the upward motion and a second movement. The scripted pointer-up ended the grab | Pass |
 | Physical mouse and taskbar | Windows x64, hand-operated | Stay held through expansion, land on release, preserve selective click-through | No Windows desktop or physical mouse input was available | Unverified |
 
-The simulated press moved from screen position (735, 863) to (735, 845). During expansion Chromium reported the real cursor near (709, 558), where the physical button was up. The renderer ended the grab when capture was lost. Ignoring that signal could leave Miso held after a real release. The application was left unchanged pending a physical Windows result. The [Windows guide](WINDOWS-ACCEPTANCE.md#pointer-capture-and-taskbar) gives the reproduction steps and evidence to record.
+The simulated press moved from screen position (735, 863) to (735, 845). During expansion Chromium reported the real cursor near (709, 558), where the physical button was up. The renderer ended the grab when capture was lost. The user’s physical macOS drag stayed held until release. The simulated capture loss remains a testing limitation. The [Windows guide](WINDOWS-ACCEPTANCE.md#pointer-capture-and-taskbar) gives the reproduction steps and evidence to record.
 
 ## Signing and protection
 
@@ -133,9 +137,8 @@ Run on each native desktop with a disposable profile. Record OS, display arrange
 5. Create two temporary folders and a disposable text file. Drag it from one folder through an opaque sprite pixel to the other. Verify the destination receives the file. Select text in a scratch editor and resize its window through the overlay. Start each hold outside the sprite. Check pass-through after a release, cancelled drag and window resize. Remove only the temporary files.
 6. Move the Dock or taskbar where the OS supports it. Test auto-hide, a physical resolution and scale change, and a second display with a different scale. Change the primary display and disconnect the second screen. Check floor alignment, cursor mapping and capture during resizing. Restore the original display settings.
 
-## Remaining steps before publication
+## Remaining verification
 
-1. Run the native Windows guide and physical checks. Repeat Intel testing on Intel hardware. Resolve any reproduced defects, rebuild the affected packages and rerun the full suite.
-2. Use the authorized signing process in [RELEASE.md](RELEASE.md). Verify hardened Developer ID signatures, notarize and staple both Mac apps, and sign and timestamp the Windows executable and PowerShell installer. Recreate the ZIPs and regenerate the manifest.
-3. Test the signed downloads on clean machines with normal protections. Record Gatekeeper, SmartScreen, PowerShell policy and first launch behavior. Recheck each checksum, the bundled installers and the six review assets. Keep the local fixtures, test transfer folder and report out of the public asset set.
-4. Obtain explicit approval for the release commit, tag and six assets before pushing a tag or publishing. This audit performed neither action.
+1. Run the [native Windows guide](WINDOWS-ACCEPTANCE.md) and physical checks, including the PowerShell and Command Prompt launchers, PATH, updates during execution, taskbar placement and mouse capture. Record SmartScreen and execution policy behavior.
+2. Repeat Intel testing on Intel hardware and check display changes, mixed DPI and physical click-through. Record any restrictions on downloaded applications.
+3. For a future signed release, follow [RELEASE.md](RELEASE.md) for Developer ID signing, notarization, stapling and Windows Authenticode. Retest the signed downloads on clean machines with normal protections.

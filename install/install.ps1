@@ -1,12 +1,13 @@
 #Requires -Version 5.1
 param(
     [ValidateSet('Install', 'Update', 'Uninstall', 'Purge')][string]$Action = 'Install',
-    [switch]$Confirmed
+    [switch]$Confirmed,
+    [ValidatePattern('^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')][string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$repo = 'NotB3NZ/miso-spawn'
+$repo = 'NotB3NZ/spawn-miso'
 $id = 'com.misospawn.desktop'
 $target = 'win32-x64'
 
@@ -215,19 +216,33 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
             if ($conflicts | Where-Object { $_.Source -ne $launcher }) { throw 'Another spawn-miso command already exists.' }
         }
         if ($Action -in 'Install','Update') {
-            $latestFile = Get-ReleaseFile 'latest.json' "https://api.github.com/repos/$repo/releases/latest"
-            $release = Get-Content -Raw -LiteralPath $latestFile | ConvertFrom-Json
-            if ($release.draft -ne $false -or $release.prerelease -ne $false -or
-                $release.tag_name -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-                throw 'Expected a stable release with a vMAJOR.MINOR.PATCH tag.'
+            $endpoint = if ($Version) { "tags/$Version" } else { 'latest' }
+            try {
+                $latestFile = Get-ReleaseFile 'latest.json' "https://api.github.com/repos/$repo/releases/$endpoint"
+            } catch {
+                if ($Action -eq 'Update' -and -not $env:MISO_RELEASE_DIR -and
+                    $_.Exception.Response.StatusCode -eq 404) {
+                    Write-Host "No stable release is available yet. Keeping Miso Spawn $existing."
+                    return
+                }
+                throw
             }
-            $version = $release.tag_name.Substring(1)
-            if ($existing -and [version]$version -le [version]$existing) {
+            $release = Get-Content -Raw -LiteralPath $latestFile | ConvertFrom-Json
+            if ($release.draft -ne $false -or $release.prerelease -isnot [bool] -or
+                $release.tag_name -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+                throw 'Expected a published release with a vMAJOR.MINOR.PATCH tag.'
+            }
+            if ($Version -and $release.tag_name -cne $Version) { throw "The release tag does not match $Version." }
+            if ($release.prerelease -and -not $Version) {
+                throw 'Expected a stable release. Request a pre-release explicitly with -Version.'
+            }
+            $targetVersion = $release.tag_name.Substring(1)
+            if ($existing -and [version]$targetVersion -le [version]$existing) {
                 Add-CommandPath
                 Write-Host "Miso Spawn $existing is up to date."
                 return
             }
-            $package = Get-StagedPackage $version
+            $package = Get-StagedPackage $targetVersion
         }
         if ($existing) {
             $status = Invoke-Launcher $current 'status'
@@ -259,7 +274,7 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
             [IO.File]::Copy((Join-Path $package 'manager.cmd'), $launcher)
         }
         Move-Package $package $current
-        if ((Invoke-Launcher $bin '--version') -ne $version) { throw 'The registered launcher failed verification.' }
+        if ((Invoke-Launcher $bin '--version') -ne $targetVersion) { throw 'The registered launcher failed verification.' }
         if ($running) { Invoke-Launcher $current 'start' | Out-Null }
         if ($fresh) { Add-CommandPath }
         if ($swapping) {
@@ -268,7 +283,7 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
         [IO.File]::Copy((Join-Path $current 'install.ps1'), $manager, $true)
         if ($swapping) { Move-Package $previous (Join-Path $stage 'old') }
         $swapping = $false
-        Write-Host "Installed Miso Spawn $version at $root. Open a new terminal to use spawn-miso."
+        Write-Host "Installed Miso Spawn $targetVersion at $root. Open a new terminal to use spawn-miso."
     } catch {
         if ($swapping) {
             if (Test-Path -LiteralPath $current) {
@@ -298,6 +313,7 @@ function Invoke-MisoInstallation([string]$Base, [string]$Preferences) {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
+    if ($Version -and $Action -ne 'Install') { throw 'Use -Version only for installation.' }
     if ($env:OS -ne 'Windows_NT') { throw 'This installer requires Windows.' }
     $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
     if ($arch -ne 'X64') { throw "Unsupported Windows architecture: $arch. Windows x64 is required." }

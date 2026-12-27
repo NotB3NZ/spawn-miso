@@ -4,34 +4,37 @@ Miso is an orange American Shorthair mix, recreated as an interactive pixel-art 
 
 ## Installation
 
-The packages support macOS 13 or later on Apple Silicon and Intel, and Windows 10 or 11 on x64. The terminal launcher includes its own Node.js runtime and the desktop app includes Electron. No source checkout or administrator account is needed.
+**v0.1.0 is the initial testing pre-release.** Distribution is through [GitHub Releases](https://github.com/NotB3NZ/spawn-miso/releases/tag/v0.1.0) only. The terminal launcher bundles Node.js and the desktop app bundles Electron. Installation uses your user account and needs no source checkout or administrator privileges.
 
-**Future release commands.** These commands require a published stable GitHub Release with the installer scripts, archives, and checksums. The local packages are for testing. See the [acceptance report](ACCEPTANCE.md) and [signing and release notes](RELEASE.md) for the status of v0.1.0.
+- **macOS 13 or later** on Apple Silicon or Intel. The Apple Silicon build ran natively and the Intel build ran through Rosetta. Physical Intel hardware remains unverified. The apps are ad-hoc signed without hardened runtime or notarization. Gatekeeper rejected both local assessments and may block a downloaded copy.
+- **Windows 10 or 11 x64 is experimental.** The archive passed static checks. Native installation, terminal integration and desktop behavior remain unverified. The app and installer are unsigned. SmartScreen or PowerShell policy may block installation, launch or maintenance.
+
+If your system blocks the installer or app, stop and follow your organization’s policy. The [acceptance report](ACCEPTANCE.md) covers the test results and [release notes](RELEASE.md) explain the packaging and signing decisions.
 
 **macOS**
 
 ```sh
-(file=$(mktemp) && trap 'rm -f "$file"' EXIT && curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/NotB3NZ/miso-spawn/releases/latest/download/install.sh -o "$file" && /bin/sh "$file")
+(file=$(mktemp) && trap 'rm -f "$file"' EXIT && curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/NotB3NZ/spawn-miso/releases/download/v0.1.0/install.sh -o "$file" && /bin/sh "$file" --version v0.1.0)
 ```
 
-**Windows PowerShell**
+**Windows PowerShell 5.1 or later (experimental)**
 
 ```powershell
-& { $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/miso-spawn/releases/latest/download/install.ps1' -OutFile $file -ErrorAction Stop; & $file } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } }
+& { $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/spawn-miso/releases/download/v0.1.0/install.ps1' -OutFile $file -ErrorAction Stop; & $file -Version v0.1.0 } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } }
 ```
 
-Open a new terminal and run `spawn-miso --version`, then `spawn-miso`. On Windows, open PowerShell or Command Prompt from the Start menu so it inherits the updated user PATH. PowerShell policy applies to the installer and the management script used by updates and removal. If scripts are restricted, follow your organization’s policy.
+Open a new terminal and run `spawn-miso` to open the menu. Use `spawn-miso --version` to check the installed version. On Windows, open PowerShell or Command Prompt from the Start menu so it inherits the updated user PATH.
 
 | Platform | Application files | Registered command |
 | --- | --- | --- |
 | macOS | `~/.local/share/miso-spawn/current/Miso Spawn.app` | `~/.local/bin/spawn-miso` |
 | Windows | `%LOCALAPPDATA%\Programs\Miso Spawn\current\Miso Spawn.exe` | `%LOCALAPPDATA%\Programs\Miso Spawn\bin\spawn-miso.cmd` |
 
-The installer selects the latest stable `vMAJOR.MINOR.PATCH` release, checks the archive against `SHA256SUMS`, and stages it before switching versions. Repeating installation checks for an update. If a different `spawn-miso` command already exists, the installer stops and leaves it in place.
+Both commands download the installer from the exact tag and request that same published release. Use `--version vMAJOR.MINOR.PATCH` on macOS or `-Version vMAJOR.MINOR.PATCH` on Windows to select a specific release. Without a tag, the installer looks for the latest stable release. It checks the selected archive against `SHA256SUMS` before switching versions. An existing installation stays at its current version if the requested version is equal or older. A conflicting `spawn-miso` command stops installation.
 
 ## Update and uninstall
 
-Choose **Check for updates** or run `spawn-miso update`. This checks GitHub on demand. If a newer version passes validation, the launcher stops a running Miso, replaces the application, and restarts her. A failed update keeps the previous version. Saved preferences stay in the separate configuration directory.
+Choose **Check for updates** or run `spawn-miso update` to check for a newer stable release. If GitHub has no stable release yet, the command reports that and keeps the current installation. To install a newer pre-release, use its version-specific installation command. After validation the launcher stops a running Miso, replaces the application and restarts her. A failed update rolls back to the previous version. Saved preferences stay in the separate configuration directory.
 
 Choose **Uninstall Miso** or run `spawn-miso uninstall`. The menu defaults to **Cancel**. The direct command asks for confirmation and keeps preferences. Use `spawn-miso uninstall --remove-preferences` to also delete `config.json`. Backups and unrelated files are retained. For non-interactive use, explicitly add `--yes` to either uninstall command.
 
@@ -100,6 +103,8 @@ spawn-miso --version
 Use ↑ and ↓ to move, Enter to select, Escape to return from a details screen, and Ctrl+C to exit. Set `NO_COLOR=1` for plain text. A non-UTF-8 locale uses ASCII controls.
 
 The CLI starts a detached overlay along the bottom of the primary display’s work area. Miso walks between its edges. Hold the pointer near her nose for licking, stroke her back or head, click to start a run, or drag her to pick her up. Closing the menu or terminal leaves Miso running. The foreground overlay from `npm run dev` shares the same control endpoint, so `spawn-miso stop` also dismisses it. Preview windows run separately.
+
+Physical dragging on macOS kept Miso held until release. A simulated Chromium drag lost capture during window expansion when the system cursor reported zero buttons. This is a known limitation of simulated input. Windows mouse capture, taskbar behavior and mixed-DPI displays still need native testing.
 
 The controller keeps a private discovery record in the `run` directory beside `config.json`. Terminals can use different working directories and temporary directories. Each launch publishes a fresh Unix domain socket on macOS and Linux or a randomly named pipe on Windows. For long Unix paths the socket uses `~/.miso-spawn-run` to stay within the OS path limit. An exclusive startup lock serializes discovery and replacement of stale records. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code for lifecycle commands.
 
@@ -185,4 +190,4 @@ On Windows, use `.\spawn-miso.cmd` in PowerShell or `spawn-miso.cmd` in Command 
 
 Opening `Miso Spawn.app` or `Miso Spawn.exe` directly also summons the overlay. Use the launcher to manage it. Packaged and development instances share the per-user configuration and discovery directories. A first launch can take longer while the OS verifies the application or Rosetta translates the Intel build.
 
-The local macOS packages are ad-hoc signed without hardened runtime or notarization. The CLI uses V8's JIT-free mode for compatibility with Intel translation. The Windows application executable is unsigned. Gatekeeper and SmartScreen can limit use of these local builds. For a future distribution build, set `MISO_MAC_SIGNING_IDENTITY` to a Developer ID Application identity on the build Mac to enable hardened signing. Notarize and staple the bundle before archiving it for release. Sign the Windows application with Authenticode before creating its distribution archive. This build does not publish any artifacts.
+The macOS CLI uses V8's JIT-free mode for compatibility with Intel translation. The local build uses ad-hoc macOS signatures by default. See [RELEASE.md](RELEASE.md) for the signing options and publication process.

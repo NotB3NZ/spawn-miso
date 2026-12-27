@@ -3,7 +3,7 @@
 # runtime are replaceable only after the CLI process has exited.
 set -eu
 umask 077
-repo=NotB3NZ/miso-spawn
+repo=NotB3NZ/spawn-miso
 id=com.misospawn.desktop
 fail() { printf 'Miso Spawn: %s\n' "$*" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || fail "This installer requires macOS."
@@ -39,6 +39,11 @@ owned_root() { [ -d "$root" ] && [ ! -L "$root" ] && [ -f "$root/owner" ] && [ "
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
 action=install
+requested=
+valid_version() {
+  case "$1" in *[!0-9.]*) return 1 ;; esac
+  printf '%s\n' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+}
 if [ "${0##*/}" = spawn-miso ]; then
   owned_root && owned_link || fail "This launcher is not registered to Miso Spawn."
   result=0
@@ -49,6 +54,10 @@ if [ "${0##*/}" = spawn-miso ]; then
     72) action=purge ;;
     *) exit "$result" ;;
   esac
+elif [ "$#" -ne 0 ]; then
+  [ "$#" -eq 2 ] && [ "$1" = --version ] || fail "Usage: install.sh [--version vMAJOR.MINOR.PATCH]"
+  requested=$2
+  [ "$requested" = "v${requested#v}" ] && valid_version "${requested#v}" || fail "Expected a vMAJOR.MINOR.PATCH tag."
 fi
 
 download() {
@@ -56,12 +65,16 @@ download() {
     case "$MISO_RELEASE_DIR" in /*) ;; *) fail "The fixture directory must be absolute." ;; esac
     cp "$MISO_RELEASE_DIR/$1" "$work/$1" || fail "Missing release file $1."
   else
-    curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 \
-      --max-time 600 -o "$work/$1" "$2" || fail "Could not download $1. Check the connection and release assets."
+    code=$(curl -sSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 \
+      --max-time 600 -w '%{http_code}' -o "$work/$1" "$2") || fail "Could not download $1. Check the connection."
+    if [ "$code" = 404 ] && [ "$1" = latest.json ] && [ "$action" = update ]; then
+      printf 'No stable release is available yet. Keeping Miso Spawn %s.\n' "$existing"
+      exit 0
+    fi
+    [ "$code" = 200 ] || fail "Could not download $1 (HTTP $code). Check the release tag and assets."
   fi
 }
 
-valid_version() { printf '%s\n' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; }
 newer() {
   awk -v installed="$1" -v latest="$2" 'BEGIN {
     split(installed, a, "."); split(latest, b, ".");
@@ -237,13 +250,20 @@ if [ "$action" = install ]; then
   found=$(command -v spawn-miso || :)
   [ -z "$found" ] || [ "$found" = "$link" ] || fail "Another spawn-miso command exists at $found."
 fi
-download latest.json "https://api.github.com/repos/$repo/releases/latest"
-for flag in draft prerelease; do
-  [ "$(plutil -extract "$flag" raw -o - "$work/latest.json")" = false ] || fail "Expected a stable release."
-done
+endpoint=latest
+if [ -n "$requested" ]; then endpoint="tags/$requested"; fi
+download latest.json "https://api.github.com/repos/$repo/releases/$endpoint"
+[ "$(plutil -extract draft raw -o - "$work/latest.json")" = false ] || fail "Expected a published release."
+prerelease=$(plutil -extract prerelease raw -o - "$work/latest.json")
+case "$prerelease" in
+  true) [ -n "$requested" ] || fail "Expected a stable release. Request a pre-release explicitly with --version." ;;
+  false) ;;
+  *) fail "Invalid release metadata." ;;
+esac
 tag=$(plutil -extract tag_name raw -o - "$work/latest.json")
 version=${tag#v}
 [ "$tag" = "v$version" ] && valid_version "$version" || fail "Invalid release tag."
+[ -z "$requested" ] || [ "$tag" = "$requested" ] || fail "The release tag does not match $requested."
 if [ -n "$existing" ] && ! newer "$existing" "$version"; then
   register
   printf 'Miso Spawn %s is up to date.\n' "$existing"

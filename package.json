@@ -4,7 +4,7 @@
   "appId": "com.misospawn.desktop",
   "repository": {
     "type": "git",
-    "url": "https://github.com/NotB3NZ/miso-spawn.git"
+    "url": "https://github.com/NotB3NZ/spawn-miso.git"
   },
   "version": "0.1.0",
   "private": true,

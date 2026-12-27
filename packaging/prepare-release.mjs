@@ -9,8 +9,12 @@ const root = join(import.meta.dirname, "..");
 const output = join(root, "release");
 const { version, name, productName, appId } = createRequire(import.meta.url)("../package.json");
 const tag = process.argv[2] ?? `v${version}`;
+const prerelease = process.argv[3] === "--prerelease";
+if (process.argv.length > 4 || (process.argv[3] && !prerelease)) {
+  throw new Error("Usage: npm run release:prepare -- vMAJOR.MINOR.PATCH [--prerelease]");
+}
 if (!/^\d+\.\d+\.\d+$/.test(version) || tag !== `v${version}`) {
-  throw new Error(`Expected a stable release tagged v${version}, received ${tag}.`);
+  throw new Error(`Expected a release tagged v${version}, received ${tag}.`);
 }
 
 const checksums = [];
@@ -36,5 +40,5 @@ for (const script of ["install.sh", "install.ps1"]) {
 }
 await writeFile(join(output, "SHA256SUMS"), checksums.join("\n") + "\n");
 // Local fixture for testing, excluded from the release upload list.
-await writeFile(join(output, "latest.json"), JSON.stringify({ tag_name: tag, draft: false, prerelease: false }) + "\n");
+await writeFile(join(output, "latest.json"), JSON.stringify({ tag_name: tag, draft: false, prerelease }) + "\n");
 console.log(`Prepared ${tag} in ${output}\n${checksums.join("\n")}`);
