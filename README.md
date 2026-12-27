@@ -17,10 +17,10 @@ Miso roams along the bottom of your desktop, keeps you company while you work, a
 - Customize her size, walking speed, running speed, and interactions.
 - Keep Miso running even after closing the terminal.
 
-| Petting | Zoomies |
-| :---: | :---: |
-| <img src="assets/readme/petting.gif" alt="Miso closes her eyes and swishes her tail during a head scratch." width="260"> | <img src="assets/readme/zoomies.gif" alt="Miso runs across the desktop after a click, then sits down." width="260"> |
-| Stroke her head or back. | Click her to start a run. |
+| Petting | Picking up | Zoomies |
+| :---: | :---: | :---: |
+| <img src="assets/readme/petting.gif" alt="Miso closes her eyes and swishes her tail during a head scratch." width="240"> | <img src="assets/readme/dragging.gif" alt="Miso dangles as she is lifted and carried, then falls and lands on her paws." width="240"> | <img src="assets/readme/zoomies.gif" alt="Miso runs across the desktop after a click, then sits down." width="240"> |
+| Stroke her head or back. | Drag her, then let go. | Click her to start a run. |
 
 **Current release:** [v0.1.0 — public testing pre-release](https://github.com/NotB3NZ/spawn-miso/releases/tag/v0.1.0)
 
