@@ -2,6 +2,10 @@
 
 Project dedicated to my beloved girlfriend. This project is an interactive pixel-art desktop companion inspired by her cat, Miso.
 
+<p align="center">
+  <img src="assets/readme/showcase.gif" alt="Miso walks across the desktop, pauses at the edge, and turns back." width="596">
+</p>
+
 ## Overview
 
 Miso roams along the bottom of your desktop, keeps you company while you work, and responds to your mouse. Summon her from your terminal and interact with her directly on your screen.
@@ -12,6 +16,11 @@ Miso roams along the bottom of your desktop, keeps you company while you work, a
 - Click to start a run, or drag her to pick her up.
 - Customize her size, walking speed, running speed, and interactions.
 - Keep Miso running even after closing the terminal.
+
+| Petting | Zoomies |
+| :---: | :---: |
+| <img src="assets/readme/petting.gif" alt="Miso closes her eyes and swishes her tail during a head scratch." width="260"> | <img src="assets/readme/zoomies.gif" alt="Miso runs across the desktop after a click, then sits down." width="260"> |
+| Stroke her head or back. | Click her to start a run. |
 
 **Current release:** [v0.1.0 — public testing pre-release](https://github.com/NotB3NZ/spawn-miso/releases/tag/v0.1.0)
 
@@ -33,6 +42,10 @@ Miso Spawn is self-contained. End users do not need to install Node.js, npm, Ele
 ## Commands
 
 After installing, run `spawn-miso` to open the interactive terminal menu.
+
+<p align="center">
+  <img src="assets/readme/terminal-menu.png" alt="The spawn-miso terminal menu with Summon Miso selected and options for customization, updates, and removal." width="480">
+</p>
 
 | Command | Description |
 | --- | --- |
