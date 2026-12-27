@@ -41,7 +41,13 @@ async function overlay(preferences = defaults(), autoBounds = true) {
     loadSpriteMetadata: async () => ({ ...atlas, interactions, preferences }),
     reportMisoPaint: success => assert.equal(success, true),
     onMisoPreferences: callback => { apply = callback; },
-    onOverlayCursor: (cursor, cancel, bounds) => { sample = cursor; interrupt = cancel; onBounds = bounds; },
+    onOverlayCursor: (cursor, cancel, bounds) => {
+      sample = cursor;
+      interrupt = cancel;
+      onBounds = bounds;
+      // Electron can send the initial bounds while metadata and the PNG are still loading.
+      bounds({ x: -200, y: 650, width: 600, height: stripSize }, stripSize);
+    },
     setMisoInteractive: (hit, capture, airborne, size) => {
       routes.push({ hit, capture, airborne });
       if (!airborne && size !== stripSize) {

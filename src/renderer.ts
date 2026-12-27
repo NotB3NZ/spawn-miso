@@ -78,6 +78,9 @@ async function animateMiso() {
   let expanded = false;
   let pointerId: number | null = null;
   let overlay: Viewport | undefined;
+  // The first bounds message can arrive while the atlas and image are loading.
+  let confirmedSize: number | undefined;
+  let onResize: ((deferred: boolean) => void) | undefined;
   let captureMismatchSince: number | null = null;
   let clickHit: AnatomyResult | null = null;
   let previousTime: number | undefined;
@@ -187,7 +190,7 @@ async function animateMiso() {
     overlay = bounds;
     if (stripSize !== undefined) confirmedSize = stripSize;
     if (pose) resize();
-    if (confirmedSize === requestedSize && onResize) {
+    if (onResize && confirmedSize === requestedSize) {
       onResize(!behavior.canResize);
       onResize = undefined;
     }
@@ -254,8 +257,7 @@ async function animateMiso() {
   const behavior = new MisoBehavior(clocks, interactions, (window.innerWidth - preferences.size) / 2, masks, preferences);
   let desiredSize = preferences.size;
   let requestedSize = desiredSize;
-  let confirmedSize = desiredSize;
-  let onResize: ((deferred: boolean) => void) | undefined;
+  confirmedSize ??= desiredSize;
   let resizeAfterGesture = false;
   let inspection = !isOverlay && debugZones ? new FrameInspector(clocks) : undefined;
 
@@ -355,7 +357,7 @@ async function animateMiso() {
     }
     const area = viewport();
     const availableHeight = isOverlay ? area.height : area.height * 0.72 * canvas.height / atlas.floorY;
-    const fitted = Math.min(confirmedSize, area.width, availableHeight);
+    const fitted = Math.min(confirmedSize ?? desiredSize, area.width, availableHeight);
     resizeAfterGesture = !behavior.canResize && size !== fitted;
     if (!resizeAfterGesture) size = fitted;
     canvas.style.width = `${size}px`;

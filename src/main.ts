@@ -1,7 +1,8 @@
 import { app, BrowserWindow, ipcMain, Menu, screen } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent, Point } from "electron";
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ApplyResult } from "./control";
 import { readPreferences } from "./config";
@@ -281,6 +282,14 @@ async function openWindow() {
     });
   }
   await window.loadURL(page.href);
+}
+
+// A local installer fixture must also isolate Electron's profile and instance lock.
+const testHome = process.env.MISO_TEST_HOME;
+if (process.env.MISO_RELEASE_DIR && testHome && isAbsolute(testHome)) {
+  const profile = join(testHome, "electron");
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  app.setPath("userData", profile);
 }
 
 // Acquire the lock before Electron initializes the first window. Previews stay independent.

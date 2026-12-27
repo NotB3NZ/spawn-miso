@@ -1,23 +1,32 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { readFileSync } = require("node:fs");
+const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 const { defaults } = require("../dist/preferences.js");
 
-function overlayFixture(size = defaults().size, argv = []) {
+function overlayFixture(size = defaults().size, argv = [], env = {}) {
   const screen = new EventEmitter();
   const ipcMain = new EventEmitter();
   const area = { x: -100, y: 34, width: 1280, height: 860 };
   const cursor = { x: 0, y: 810 };
   screen.getPrimaryDisplay = () => ({ workArea: { ...area } });
   screen.getCursorScreenPoint = () => ({ ...cursor });
-  const app = { isPackaged: false, requestSingleInstanceLock: () => true, whenReady: () => new Promise(() => {}), on() {} };
+  let userData;
+  let lockDirectory;
+  const app = {
+    isPackaged: false,
+    setPath(name, path) { if (name === "userData") userData = path; },
+    requestSingleInstanceLock() { lockDirectory = userData; return true; },
+    whenReady: () => new Promise(() => {}),
+    on() {},
+  };
   let time = 0;
   let sample;
   const context = vm.createContext({
-    exports: {}, process: { argv, platform: "win32" }, setTimeout, clearTimeout,
+    exports: {}, process: { argv, env, platform: "win32" }, setTimeout, clearTimeout,
     require: name => {
       if (name === "electron") return { app, screen, ipcMain, Menu: { setApplicationMenu() {} } };
       if (name === "./config") return { readPreferences: async () => ({ preferences: { ...defaults(), size: 144 } }) };
@@ -59,8 +68,17 @@ function overlayFixture(size = defaults().size, argv = []) {
     time += ms;
     sample?.();
   };
-  return { area, cursor, screen, contents, window, ipcMain, messages, changes, ignored, interaction, tick, reload, event };
+  return { area, cursor, screen, contents, window, ipcMain, messages, changes, ignored, interaction, tick, reload, event,
+    lockDirectory };
 }
+
+test("a local installation uses its own Electron profile before acquiring the single-instance lock", t => {
+  const home = mkdtempSync(join(tmpdir(), "Miso test home "));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fixture = overlayFixture(defaults().size, [], { MISO_TEST_HOME: home, MISO_RELEASE_DIR: home });
+  assert.equal(fixture.lockDirectory, join(home, "electron"));
+  assert.equal(overlayFixture().lockDirectory, undefined);
+});
 
 test("live acknowledgements require the correct overlay frame and request ID", async () => {
   const { contents, window, ipcMain, messages, reload, event } = overlayFixture();
