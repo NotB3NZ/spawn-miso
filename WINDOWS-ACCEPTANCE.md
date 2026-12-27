@@ -81,6 +81,17 @@ Expect one launcher, no global Node, roaming after closure, an already-roaming r
 
 With Miso roaming, perform the [physical desktop checks](ACCEPTANCE.md#physical-desktop-checks) using a mouse. Record every result, including any restriction or missing hardware. Then leave Miso running with a custom size and speed.
 
+### Pointer capture and taskbar
+
+Use a physical mouse for this check. Record Windows build, primary display scale, taskbar position and whether auto-hide is enabled. Run `spawn-miso config reset` and `spawn-miso config set walkingSpeed 16` so the starting sprite is easier to target.
+
+1. Click once on the body. Expect a run. After pacing resumes, press on the body and move upward about 18 pixels without releasing. Pause as the overlay expands, then move to the center of the work area. Expect Miso to stay held and follow the pointer.
+2. Keep the button down for 65 seconds. From another terminal, set `spawn-miso config set size 216`. Expect deferred feedback. Release at mid-height. Expect a fall, landing, return to the strip and the new size. Repeat from the head and tail with a quick upward motion, and at the minimum size of 54.
+3. If Miso drops early, record whether the button was still physically down, whether the drop happened during expansion or later motion, and whether she followed further movement. Record the sprite size, display scale, starting region and the result of three repeats. Use a separate row for any simulated input.
+4. With a scratch editor behind the overlay, select text through a transparent region, then start a selection outside Miso and cross her body with the button down. Repeat after a drag and release. Verify the taskbar stays usable during a carry and the resting sprite sits above the work-area boundary. Check whether clicks through empty pixels reach the editor and clicks on opaque pixels trigger Miso.
+
+The [capture investigation](ACCEPTANCE.md#pointer-capture-follow-up) records the prior simulated result. A physical early drop on Windows would be a separate failure.
+
 ## Removal, reinstall and running update
 
 Return to the original PowerShell. The absolute launcher works even when this shell still has the pre-install PATH. Verify the default uninstall preserves the exact config. Verify reinstall and both terminal commands again.

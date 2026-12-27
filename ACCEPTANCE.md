@@ -97,6 +97,19 @@ The Windows package was built on macOS. No Windows x64 desktop was available. Us
 | Removal and reinstall | Windows x64 | Restore PATH, retain preferences by default, purge on request | No registry or filesystem run | Unverified |
 | Desktop interactions and integration | Windows x64 | All physical desktop checks below, including taskbar and mixed DPI | No native display or input run | Unverified |
 
+## Pointer capture follow-up
+
+The follow-up session ran on the same Apple Silicon Mac. The Windows x64 desktop remained unavailable. Both transfer ZIPs passed checksum and CRC checks, and the PowerShell installer matched the guide hash. The 0.1.0 ZIP contained the expected x64 executables, launcher and manager. The compiled main and renderer files matched the local build. Type checking and all 119 automated tests passed again.
+
+| Test case | Platform and method | Expected behavior | Observed behavior | Status |
+| --- | --- | --- | --- | --- |
+| Drag and release | macOS, automated renderer and window fixtures | Keep capture during expansion, then release and land | Bounds changes preserved the simulated hold, including a 120-second virtual hold. Lost capture and zero-button motion both ended the grab | Pass |
+| Expand from the desktop strip | macOS, Electron 45.8.2 simulated Chromium mouse, two trials | Stay held until the scripted release | Both trials acquired capture and expanded from 108 to 860 logical pixels. Immediately after resize, `lostpointercapture` reported zero buttons at the system cursor position before the scripted release | Fail |
+| Fixed-bounds control | macOS, same simulated input with the test harness suppressing the native resize | Keep capture until release | Capture survived the upward motion and a second movement. The scripted pointer-up ended the grab | Pass |
+| Physical mouse and taskbar | Windows x64, hand-operated | Stay held through expansion, land on release, preserve selective click-through | No Windows desktop or physical mouse input was available | Unverified |
+
+The simulated press moved from screen position (735, 863) to (735, 845). During expansion Chromium reported the real cursor near (709, 558), where the physical button was up. The renderer ended the grab when capture was lost. Ignoring that signal could leave Miso held after a real release. The application was left unchanged pending a physical Windows result. The [Windows guide](WINDOWS-ACCEPTANCE.md#pointer-capture-and-taskbar) gives the reproduction steps and evidence to record.
+
 ## Signing and protection
 
 | Test case | Platform | Expected behavior | Observed behavior | Status |
