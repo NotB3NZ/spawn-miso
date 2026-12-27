@@ -77,7 +77,7 @@ export async function manage(action: Action, services = runtime, signal?: AbortS
       const deadline = now() + shutdownMs;
       while (state === "stopping" && now() < deadline) {
         await wait(signal);
-        state = await request();
+        state = await request("confirm-stop");
       }
       if (state !== "away") throw new Error("Shutdown was not confirmed.");
       if (action === "stop") return messages.away;

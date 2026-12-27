@@ -1,6 +1,6 @@
 # Native Windows x64 acceptance for Miso Spawn v0.1.0
 
-Use a Windows 10 or 11 x64 desktop with a fresh standard user profile and no global Node.js. Use Windows PowerShell 5.1 and Command Prompt. The two local fixtures exercise a clean install and an upgrade while Miso is running. The older fixture uses the same code with a temporary version of 0.0.9. Neither fixture needs a GitHub release.
+Use a Windows 10 or 11 x64 desktop with a fresh standard user profile and no global Node.js. Use Windows PowerShell 5.1 and Command Prompt. The two local fixtures exercise a clean install and an upgrade while Miso is running. The older fixture is an earlier audit build with a temporary version of 0.0.9. Neither fixture needs a GitHub release.
 
 ## Transfer and check
 
@@ -32,7 +32,7 @@ Get-AuthenticodeSignature "$candidate\install.ps1" | Select-Object Status,Status
 function Check-File($path, $expected) {
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $expected) { throw "Hash mismatch for $path" }
 }
-Check-File "$candidate\miso-spawn-0.1.0-win32-x64.zip" 'e58c21ed01d3f614f0a29589bbe8880b299401869fea132801518b8770b72503'
+Check-File "$candidate\miso-spawn-0.1.0-win32-x64.zip" '13413a3fe5b640642314322793c843918c446017ae4ee85e56c355c7b7a11153'
 Check-File "$previous\miso-spawn-0.0.9-win32-x64.zip" '2490cf7e32ee5ccc9caabf0d1ddfc127eaac90f9e31fe27750ec5a336476384d'
 Check-File "$candidate\install.ps1" 'e140640526fef8dec8d48155078d44f9dcdf84652d782644c9fad33f9caf30d9'
 $env:MISO_RELEASE_DIR = $candidate
@@ -126,7 +126,7 @@ $handle = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
 try { Read-Host 'Press Enter to release this test handle' } finally { $handle.Dispose() }
 ```
 
-In the original shell select the valid fixture and run `& $cli update`. If Windows blocks the move, record the error and check for the previous version, restored running state and intact preferences. Release the handle before retrying. If the lock does not prevent a move, record the result and repeat the running upgrade on a fresh 0.0.9 installation.
+In the original shell run `$env:MISO_RELEASE_DIR = $candidate` and then `& $cli update`. If Windows blocks the move, record the error and check for the previous version, restored running state and intact preferences. Release the handle before retrying. If the lock does not prevent a move, record the result and repeat the running upgrade on a fresh 0.0.9 installation.
 
 ```powershell
 $env:MISO_RELEASE_DIR = $candidate

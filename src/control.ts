@@ -49,8 +49,8 @@ function session(directory: string): string | undefined {
 }
 
 export function request(action: "reload"): Promise<ApplyResult | "away">;
-export function request(action?: "status" | "stop"): Promise<Status>;
-export async function request(action: "status" | "stop" | "reload" = "status"): Promise<Status | ApplyResult> {
+export function request(action?: "status" | "stop" | "confirm-stop"): Promise<Status>;
+export async function request(action: "status" | "stop" | "confirm-stop" | "reload" = "status"): Promise<Status | ApplyResult> {
   const directory = runtimeDirectory();
   const id = session(directory);
   if (!id) return "away";
@@ -58,7 +58,8 @@ export async function request(action: "status" | "stop" | "reload" = "status"): 
     const socket = createConnection(address(directory, id));
     let reply = "";
     socket.setTimeout(action === "reload" ? 4000 : timeoutMs, () => socket.destroy(new Error("Control request timed out.")));
-    socket.once("connect", () => socket.write(protocol + action + "\n"));
+    const command = action === "confirm-stop" ? "status" : action;
+    socket.once("connect", () => socket.write(protocol + command + "\n"));
     socket.setEncoding("utf8");
     socket.on("data", data => {
       reply += data;
@@ -69,6 +70,9 @@ export async function request(action: "status" | "stop" | "reload" = "status"): 
       else reject(error);
     });
     socket.once("end", () => {
+      // During shutdown Electron can close the socket before replying or removing
+      // its discovery record. Keep polling until the endpoint is gone or time runs out.
+      if (!reply && action === "confirm-stop") return resolve("stopping");
       const state = reply.slice(protocol.length);
       if (reply.startsWith(protocol)) {
         if (action === "reload" && (state === "applied" || state === "deferred" || state === "unconfirmed")) {

@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 const { execFile, spawn, spawnSync } = require("node:child_process");
 const { promisify } = require("node:util");
 const { once } = require("node:events");
-const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } = require("node:fs");
+const { createServer } = require("node:net");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { after, test } = require("node:test");
@@ -134,6 +135,42 @@ test("unreachable controls and incomplete shutdowns surface errors", async () =>
   let time = 0;
   stuck.now = () => time += 1000;
   await assert.rejects(manage("stop", stuck), /Shutdown was not confirmed/);
+});
+
+test("a shutdown poll can outlive its endpoint, but a silent live endpoint is an error", async t => {
+  const home = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "ms-"));
+  const run = join(home, "run");
+  mkdirSync(run, { mode: 0o700 });
+  const record = join(run, "instance");
+  const id = "a".repeat(22);
+  const address = process.platform === "win32" ? `\\\\.\\pipe\\miso-spawn-${id}` : join(run, id);
+  let shutdownPolls = 0;
+  let stopping = false;
+  const server = createServer(socket => {
+    socket.once("data", data => {
+      if (data.toString() === "spawn-miso/1 stop\n") {
+        stopping = true;
+        socket.end("spawn-miso/1 stopping");
+      } else {
+        // Electron may close an accepted socket before will-quit removes the record.
+        if (stopping && ++shutdownPolls === 2) unlinkSync(record);
+        socket.end();
+      }
+    });
+  });
+  t.after(() => {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  server.listen(address);
+  await once(server, "listening");
+  writeFileSync(record, id);
+  const invoke = action => promisify(execFile)(process.execPath, [bin, action], {
+    env: { ...env, MISO_CONFIG_DIR: home }, timeout: 3000,
+  });
+  await assert.rejects(invoke("status"), /Invalid control response/);
+  assert.equal((await invoke("stop")).stdout.trim(), "Miso is away.");
+  assert.equal(shutdownPolls, 2);
 });
 
 test("a fresh process detects a crashed endpoint and controls only the replacement", { timeout: 10000 }, async t => {
