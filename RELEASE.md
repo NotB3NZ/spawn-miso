@@ -23,23 +23,28 @@ The preparation step verifies the version and application identifier inside ever
 - `miso-spawn-0.1.0-win32-x64.zip`
 - `SHA256SUMS`, `install.sh`, and `install.ps1`
 
-For local tests, point `MISO_RELEASE_DIR` at an absolute directory containing the archives, `SHA256SUMS`, and `latest.json`. On macOS, set `MISO_TEST_HOME` to a fresh absolute test directory to isolate the installation, shell files and preferences. Keep both variables set during the test. For example, from the repository root:
+For local tests, point `MISO_RELEASE_DIR` at an absolute directory containing the archives, `SHA256SUMS`, and `latest.json`. On macOS, use a fresh temporary home for the installation, shell files, preferences and Electron profile. Keep all three variables set in every test shell. For example, from the repository root:
 
 ```sh
 export MISO_RELEASE_DIR="$PWD/release"
 export MISO_TEST_HOME="$(mktemp -d)"
-/bin/sh install/install.sh
-"$MISO_TEST_HOME/.local/bin/spawn-miso" --version
-"$MISO_TEST_HOME/.local/bin/spawn-miso" uninstall --yes
+export HOME="$MISO_TEST_HOME"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export SHELL=/bin/zsh
+/bin/sh "$MISO_RELEASE_DIR/install.sh"
+/bin/zsh -ic 'command -v spawn-miso && spawn-miso --version && spawn-miso start'
+/bin/zsh -ic 'spawn-miso status && spawn-miso stop && spawn-miso uninstall --yes'
 ```
 
-Use a disposable Windows user profile for native Windows validation. Check both PowerShell and Command Prompt, user PATH preservation, shutdown during an update, failed downloads, rollback, reinstall, and removal with and without preferences.
+Run the example in a disposable shell and exit it when done. Assigning `HOME` lets the new shell load the fixture’s startup file. On Apple Silicon the installer selects arm64 even from a translated shell. To exercise the x64 build through Rosetta, extract the complete Intel ZIP and run its launcher with `MISO_CONFIG_DIR` set to an absolute directory under the test home.
+
+Use a disposable Windows user profile for native Windows validation. Follow the [Windows transfer and test procedure](WINDOWS-ACCEPTANCE.md) and record results in the [milestone 4.6 acceptance report](ACCEPTANCE.md). Keep the temporary update fixtures and the transfer bundle out of the release.
 
 The [manual GitHub Actions workflow](.github/workflows/prepare-release.yml) builds on macOS and Windows, runs checks, and assembles a review artifact. It uses read-only repository permissions. Publication requires a separate, explicitly authorized action.
 
 ## Signing before public distribution
 
-The current Mac builds use ad-hoc signatures without hardened runtime or notarization. The Windows application is unsigned. These are local test artifacts. Public distribution requires a trusted signing process, native Windows verification, and a final check of downloaded packages on clean machines.
+The local Mac builds use ad-hoc signatures without hardened runtime or notarization. Both passed deep signature verification and Gatekeeper rejected both assessments. The Windows application and installer are unsigned. Public distribution requires trusted signing, native Windows verification, and a final check of downloaded packages on clean machines.
 
 **macOS.** On an authorized signing machine, set `MISO_MAC_SIGNING_IDENTITY` to the Developer ID Application identity and rebuild both architectures with `npm run package:mac`. This enables hardened runtime signing. Verify each app with `codesign --verify --deep --strict --verbose=2`. Using an approved Keychain profile, submit a ZIP of each signed app with `xcrun notarytool submit APP.zip --keychain-profile PROFILE --wait`. After acceptance, run `xcrun stapler staple APP.app`, `xcrun stapler validate APP.app`, and `spctl --assess --type execute --verbose APP.app`. Recreate each distribution ZIP from the complete package folder using `ditto -c -k --keepParent FOLDER ARCHIVE.zip`. [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [Electron signing](https://www.electronjs.org/docs/latest/tutorial/code-signing)
 
@@ -48,6 +53,9 @@ The current Mac builds use ad-hoc signatures without hardened runtime or notariz
 ```powershell
 signtool sign /sha1 $env:MISO_CERT_THUMBPRINT /fd SHA256 /tr $env:MISO_TIMESTAMP_URL /td SHA256 'release\Miso Spawn-win32-x64\Miso Spawn.exe'
 signtool verify /pa /v 'release\Miso Spawn-win32-x64\Miso Spawn.exe'
+signtool sign /sha1 $env:MISO_CERT_THUMBPRINT /fd SHA256 /tr $env:MISO_TIMESTAMP_URL /td SHA256 'install\install.ps1'
+signtool verify /pa /v 'install\install.ps1'
+Copy-Item 'install\install.ps1' 'release\Miso Spawn-win32-x64\install.ps1' -Force
 ```
 
 Include the signed PowerShell script in the Windows package and as the standalone release asset. Recreate the Windows ZIP with `tar --format=zip -cf release/miso-spawn-0.1.0-win32-x64.zip -C release "Miso Spawn-win32-x64"`. [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)

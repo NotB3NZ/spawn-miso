@@ -171,7 +171,9 @@ stop_if_running() {
 
 cleanup() {
   result=$?
-  trap - EXIT HUP INT TERM
+  # A terminal can close after the success message but before the lock is removed.
+  trap '' HUP INT TERM
+  trap - EXIT
   set +e
   if [ "$result" -ne 0 ]; then
     if [ "$added_path" = 1 ]; then remove_path; fi

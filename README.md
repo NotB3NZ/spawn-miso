@@ -6,7 +6,7 @@ Miso is an orange American Shorthair mix, recreated as an interactive pixel-art 
 
 The packages support macOS 13 or later on Apple Silicon and Intel, and Windows 10 or 11 on x64. The terminal launcher includes its own Node.js runtime and the desktop app includes Electron. No source checkout or administrator account is needed.
 
-**Future release commands.** These commands require a published stable GitHub Release with the installer scripts, archives, and checksums. The local packages are for testing. Review the [signing and release notes](RELEASE.md) before distribution.
+**Future release commands.** These commands require a published stable GitHub Release with the installer scripts, archives, and checksums. The local packages are for testing. See the [acceptance report](ACCEPTANCE.md) and [signing and release notes](RELEASE.md) for the status of v0.1.0.
 
 **macOS**
 
@@ -20,7 +20,7 @@ The packages support macOS 13 or later on Apple Silicon and Intel, and Windows 1
 & { $file = Join-Path ([IO.Path]::GetTempPath()) ("miso-" + [guid]::NewGuid() + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/NotB3NZ/miso-spawn/releases/latest/download/install.ps1' -OutFile $file -ErrorAction Stop; & $file } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue } }
 ```
 
-Open a new terminal and run `spawn-miso --version`, then `spawn-miso`. On Windows the same command works in Command Prompt. A PowerShell policy that requires trusted scripts may block an unsigned installer. Use an appropriately signed release and follow your organization’s policy.
+Open a new terminal and run `spawn-miso --version`, then `spawn-miso`. On Windows, open PowerShell or Command Prompt from the Start menu so it inherits the updated user PATH. PowerShell policy applies to the installer and the management script used by updates and removal. If scripts are restricted, follow your organization’s policy.
 
 | Platform | Application files | Registered command |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ spawn-miso --version
 
 Use ↑ and ↓ to move, Enter to select, Escape to return from a details screen, and Ctrl+C to exit. Set `NO_COLOR=1` for plain text. A non-UTF-8 locale uses ASCII controls.
 
-The CLI starts a detached overlay. Closing the menu or terminal leaves Miso running. The foreground overlay from `npm run dev` shares the same control endpoint, so `spawn-miso stop` also dismisses it. Preview windows run separately.
+The CLI starts a detached overlay along the bottom of the primary display’s work area. Miso walks between its edges. Hold the pointer near her nose for licking, stroke her back or head, click to start a run, or drag her to pick her up. Closing the menu or terminal leaves Miso running. The foreground overlay from `npm run dev` shares the same control endpoint, so `spawn-miso stop` also dismisses it. Preview windows run separately.
 
 The controller keeps a private discovery record in the `run` directory beside `config.json`. Terminals can use different working directories and temporary directories. Each launch publishes a fresh Unix domain socket on macOS and Linux or a randomly named pipe on Windows. For long Unix paths the socket uses `~/.miso-spawn-run` to stay within the OS path limit. An exclusive startup lock serializes discovery and replacement of stale records. Startup waits for the first sprite paint and a visible window. Shutdown asks Electron to quit normally. An unreachable endpoint or a timeout returns a nonzero exit code for lifecycle commands.
 

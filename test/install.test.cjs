@@ -28,7 +28,7 @@ if (process.platform === "darwin") {
     const env = { ...process.env, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh", MISO_TEST_HOME: home, MISO_RELEASE_DIR: release };
     const install = () => spawnSync("/bin/sh", [join(root, "install/install.sh")], { env, encoding: "utf8" });
     writeFileSync(join(release, "latest.json"), JSON.stringify({ tag_name: "v0.1.0", draft: false, prerelease: false }));
-    return { home, release, file, install };
+    return { home, release, file, install, env };
   }
 
   test("an unrelated command cannot be replaced, even if it is outside PATH", t => {
@@ -42,6 +42,20 @@ if (process.platform === "darwin") {
     assert.match(result.stderr, /Another command/);
     assert.equal(readFileSync(command, "utf8"), "other tool");
     assert.equal(existsSync(join(home, ".zshrc")), false);
+  });
+
+  test("a terminal hangup during cleanup cannot strand the installer lock", t => {
+    const { home, release, install, env } = fixture(t);
+    writeFileSync(join(release, "latest.json"), JSON.stringify({ tag_name: "v0.1.0", draft: true, prerelease: false }));
+    const bin = join(home, "test-bin");
+    mkdirSync(bin);
+    // Deliver SIGHUP at the same point as closing the terminal while the stage is removed.
+    writeFileSync(join(bin, "rm"), '#!/bin/sh\nkill -HUP "$PPID"\nexec /bin/rm "$@"\n', { mode: 0o700 });
+    env.PATH = bin + ":" + env.PATH;
+    const result = install();
+    assert.match(result.stderr, /stable release/);
+    assert.equal(existsSync(join(home, ".local/share/.miso-install.lock")), false);
+    assert.equal(result.status, 1);
   });
 
   test("bad checksums, unsafe archive entries and pre-release tags leave no installation", t => {
